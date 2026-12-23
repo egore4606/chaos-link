@@ -1,10 +1,12 @@
 // Joins a room exactly like a friend does: invitation link -> website lookup -> Cloudflare Tunnel -> game PC.
-// Usage: node scripts/e2e-guest.mjs <invitation link> [accepted|refused]
+// Usage: node scripts/e2e-guest.mjs <invitation link> [accepted|refused|gone]
 import assert from 'node:assert/strict'
 
 const invitation = new URL(process.argv[2]), expected = process.argv[3] ?? 'accepted'
 const params = new URLSearchParams(invitation.hash.slice(1)), code = params.get('room')
-const response = await fetch(new URL('/api/rooms/' + code, invitation))
+// Cloudflare may show its browser check to anonymous scripts from data centres, so the test names itself.
+const response = await fetch(new URL('/api/rooms/' + code, invitation), { headers: { 'User-Agent': 'ChaosLink-E2E/1.0' } })
+if (expected === 'gone') { assert.equal(response.status, 404, 'the room must be gone'); console.log('The room is gone'); process.exit(0) }
 assert.equal(response.status, 200, 'the website must know the room')
 const room = await response.json()
 const url = new URL(room.endpoint)

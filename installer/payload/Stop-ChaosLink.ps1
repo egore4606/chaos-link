@@ -34,16 +34,14 @@ foreach ($name in @('agent', 'tunnel', 'server', 'console')) {
     Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
 }
 # Remove the room from the website at once. If this fails, the entry expires by itself in two minutes.
-try {
-    $directoryPath = Join-Path $runtime 'directory.json'
-    $website = Get-Content -LiteralPath $directoryPath -Raw -ErrorAction Stop | ConvertFrom-Json
-    if ($website.Status -eq 'registered' -and $website.Code) {
-        $settings = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'app\server\appsettings.Production.json') -Raw | ConvertFrom-Json).ChaosLink
-        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-        Invoke-RestMethod -Method Delete -Uri "$($settings.DirectoryUrl.TrimEnd('/'))/api/rooms/$($website.Code)" `
-            -Headers @{ Authorization = "Bearer $($settings.DirectorySecret)" } -TimeoutSec 5 | Out-Null
-    }
-} catch {}
+# The server is already stopped here, otherwise it could register the room again.
+if (Test-Path -LiteralPath (Join-Path $runtime 'directory.json')) {
+    try {
+        $withdrawal = Start-Process -FilePath $expectedExecutables.console -PassThru -WindowStyle Hidden `
+            -ArgumentList @('--withdraw', '--root', "`"$PSScriptRoot`"")
+        if (-not $withdrawal.WaitForExit(8000)) { $withdrawal.Kill() }
+    } catch {}
+}
 Remove-Item -LiteralPath (Join-Path $runtime 'directory.json') -Force -ErrorAction SilentlyContinue
 if ($RemoveFirewallRule) {
     Get-NetFirewallRule -DisplayName 'Chaos Link LAN' -ErrorAction SilentlyContinue |

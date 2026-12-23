@@ -17,6 +17,8 @@ var stopScript = Path.Combine(root, "Stop-ChaosLink.ps1");
 var controlScript = Path.Combine(root, "Control-ChaosLink.ps1");
 var outputLock = new object();
 
+if (args.Contains("--withdraw")) return await WithdrawAsync();
+
 Directory.CreateDirectory(runtime);
 PrintBanner();
 PrintAccess();
@@ -49,14 +51,33 @@ while (true)
             StartElevated(stopScript);
             await Task.Delay(750);
             cancellation.Cancel();
-            return;
+            return 0;
         case "exit" or "выход":
             WriteLine("Консоль закрыта. Сервер продолжает работать; для остановки используйте команду stop.", ConsoleColor.Yellow);
             cancellation.Cancel();
             await IgnoreCancellation(logTask);
-            return;
+            return 0;
         default: WriteLine($"Неизвестная команда: {command}. Введите help.", ConsoleColor.Red); break;
     }
+}
+
+// Used by the stop script, which ends the server too abruptly for it to say goodbye to the website itself.
+async Task<int> WithdrawAsync()
+{
+    try
+    {
+        using var site = JsonDocument.Parse(File.ReadAllText(directoryPath));
+        var code = ReadProperty(site.RootElement, "Code", "");
+        if (code.Length == 0) return 0;
+        using var config = JsonDocument.Parse(File.ReadAllText(serverConfigPath));
+        var settings = config.RootElement.GetProperty("ChaosLink");
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(6) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("ChaosLink/1.0");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", ReadProperty(settings, "DirectorySecret", ""));
+        using var response = await client.DeleteAsync(new Uri(new Uri(ReadProperty(settings, "DirectoryUrl", "")), $"api/rooms/{code}"));
+        return response.IsSuccessStatusCode || response.StatusCode == System.Net.HttpStatusCode.NotFound ? 0 : 1;
+    }
+    catch (Exception) { return 1; }
 }
 
 string? ReadArgument(string name)

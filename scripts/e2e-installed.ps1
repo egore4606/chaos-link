@@ -28,20 +28,18 @@ function Start-Room {
 }
 function Join-AsGuest([string]$Invitation, [string]$Expected = 'accepted') {
     & node $guest $Invitation $Expected
-    Assert ($LASTEXITCODE -eq 0) "guest is $Expected"
+    Assert ($LASTEXITCODE -eq 0) "guest check: $Expected"
 }
-function Stop-Room([string]$Code, [string]$Site) {
+function Stop-Room([string]$Invitation) {
     $process = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $Root 'Stop-ChaosLink.ps1')`"")
     if (-not $process.WaitForExit(60000)) { throw 'E2E: stop script did not finish' }
-    $status = (Invoke-WebRequest "$Site/api/rooms/$Code" -SkipHttpErrorCheck).StatusCode
-    Assert ($status -eq 404) 'stopping removes the room from the website at once'
+    Join-AsGuest $Invitation 'gone'
     $left = Get-Process -Name 'ChaosLink.*', 'cloudflared' -ErrorAction SilentlyContinue
     Assert (-not $left) 'no Chaos Link processes remain'
 }
 
 try {
     $first = Start-Room
-    $site = ([Uri]$first.Invitation).GetLeftPart([UriPartial]::Authority)
     Join-AsGuest $first.Invitation
 
     "password`nexit" | & (Join-Path $Root 'app\control\ChaosLink.Control.exe') --root $Root | Out-Null
@@ -49,13 +47,13 @@ try {
     Assert (-not $first.Invitation.EndsWith($changed)) 'console sets a new guest password'
     Start-Sleep -Seconds 2
     Join-AsGuest $first.Invitation 'refused'
-    Stop-Room $first.Code $site
+    Stop-Room $first.Invitation
 
     $second = Start-Room
     Assert ($second.Tunnel -ne $first.Tunnel) 'second start uses the new tunnel instead of the saved one'
     Assert ($second.Code -eq $first.Code) 'room code stays the same'
     Join-AsGuest $second.Invitation
-    Stop-Room $second.Code $site
+    Stop-Room $second.Invitation
 } catch {
     Get-ChildItem $runtime -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- $($_.Name)"; ((Read-Shared $_.FullName) -split "`n" | Select-Object -Last 25) -join "`n" }
     Get-ChildItem $env:RUNNER_TEMP -Filter 'chaos-e2e-*.err' | ForEach-Object { Read-Shared $_.FullName }
