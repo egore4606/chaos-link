@@ -14,7 +14,7 @@
 
 1. **[Download ChaosLink-Setup.exe](https://github.com/egore4606/chaos-link/releases/latest/download/ChaosLink-Setup.exe)** from the latest release.
 2. Run the normal setup wizard. Installation is fully offline: .NET, AutoHotkey, and `cloudflared` are already inside the EXE.
-3. Start Chaos Link from its shortcut and send your friends the displayed site URL, room code, and **friends password**. Normal startup no longer requires a UAC prompt.
+3. Start Chaos Link from its shortcut and send your friends the displayed **invitation link** (the `invite` command copies it). They only enter a name. Normal startup no longer requires a UAC prompt.
 
 The Start menu provides Start, Stop, Files, and Uninstall actions; desktop shortcuts are optional in the wizard. The live console accepts `status`, `info`, `restart`, `stop`, `folder`, and `help`.
 
@@ -58,6 +58,6 @@ The browser authenticates to the ASP.NET Core server. The server validates the r
 The installer supports Russian and English; the application console is currently in Russian, and the web dashboard can switch between Russian and English. The installer supports 64-bit Windows 10 (1607+) and Windows 11 and needs internet only when starting the public tunnel. Detailed requirements, development commands, effect descriptions, security notes, and support instructions are maintained in the [primary Russian README](README.md).
 
 > [!NOTE]
-> The generated `https://*.trycloudflare.com` address changes after each restart. Cloudflare Quick Tunnels are intended for temporary sessions, not permanent production hosting.
+> The generated `https://*.trycloudflare.com` address changes after each restart. The invitation link on [chaos.egore4606.eu](https://chaos.egore4606.eu) stays the same: the app reports its new address to the website. Commands and passwords go directly through the tunnel.
 
 No open-source license has been granted yet. Unless a license is added, the repository remains publicly viewable source with all rights reserved by its owner.
