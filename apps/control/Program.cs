@@ -75,7 +75,9 @@ async Task<int> WithdrawAsync()
         client.DefaultRequestHeaders.UserAgent.ParseAdd("ChaosLink/1.0");
         client.DefaultRequestHeaders.Authorization = new("Bearer", ReadProperty(settings, "DirectorySecret", ""));
         using var response = await client.DeleteAsync(new Uri(new Uri(ReadProperty(settings, "DirectoryUrl", "")), $"api/rooms/{code}"));
-        return response.IsSuccessStatusCode || response.StatusCode == System.Net.HttpStatusCode.NotFound ? 0 : 1;
+        var absent = response.StatusCode == System.Net.HttpStatusCode.NotFound;
+        Console.WriteLine(response.IsSuccessStatusCode ? "withdrawn" : absent ? "absent" : $"http_{(int)response.StatusCode}");
+        return response.IsSuccessStatusCode || absent ? 0 : 1;
     }
     catch (Exception) { return 1; }
 }

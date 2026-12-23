@@ -1,14 +1,22 @@
 // Joins a room exactly like a friend does: invitation link -> website lookup -> Cloudflare Tunnel -> game PC.
-// Usage: node scripts/e2e-guest.mjs <invitation link> [accepted|refused|gone]
+// Usage: node scripts/e2e-guest.mjs <invitation link> <accepted|refused> <tunnel URL> <local room>
 import assert from 'node:assert/strict'
 
-const invitation = new URL(process.argv[2]), expected = process.argv[3] ?? 'accepted'
+const invitation = new URL(process.argv[2]), expected = process.argv[3], tunnel = new URL(process.argv[4])
 const params = new URLSearchParams(invitation.hash.slice(1)), code = params.get('room')
-// Cloudflare may show its browser check to anonymous scripts from data centres, so the test names itself.
+const direct = { endpoint: `wss://${tunnel.host}/ws`, localRoom: process.argv[5] }
 const response = await fetch(new URL('/api/rooms/' + code, invitation), { headers: { 'User-Agent': 'ChaosLink-E2E/1.0' } })
-if (expected === 'gone') { assert.equal(response.status, 404, 'the room must be gone'); console.log('The room is gone'); process.exit(0) }
-assert.equal(response.status, 200, 'the website must know the room')
-const room = await response.json()
+let room = direct
+if (response.headers.get('cf-mitigated') === 'challenge') {
+  // Cloudflare asks some data centre addresses for a browser check, which a script must not try to pass.
+  console.log('::warning::SKIPPED: website lookup (Cloudflare asked this build machine for a browser check); joining through the tunnel directly')
+} else {
+  assert.equal(response.status, 200, 'the website must know the room')
+  room = await response.json()
+  assert.equal(room.endpoint, direct.endpoint, 'the website must point to the current tunnel')
+  assert.equal(room.localRoom, direct.localRoom)
+  console.log('Website lookup returned the current tunnel')
+}
 const url = new URL(room.endpoint)
 url.search = new URLSearchParams({ room: room.localRoom, role: 'controller', name: 'Проверка' })
 const socket = new WebSocket(url, { headers: { Origin: invitation.origin } })
