@@ -5,6 +5,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Without this, Windows with a non-Russian code page shows question marks instead of Cyrillic.
+try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch {}
 $ProgressPreference = 'SilentlyContinue'
 $logPath = Join-Path $env:TEMP 'ChaosLink-install-bootstrap.log'
 
@@ -28,9 +30,9 @@ function New-HexToken([int]$ByteCount) {
     return ([BitConverter]::ToString($buffer) -replace '-', '').ToLowerInvariant()
 }
 
-function New-RoomCode {
+function New-RoomCode([int]$Length = 4) {
     $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-    $buffer = New-Object byte[] 4
+    $buffer = New-Object byte[] $Length
     $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
     try { $generator.GetBytes($buffer) } finally { $generator.Dispose() }
     return -join ($buffer | ForEach-Object { $alphabet[$_ % $alphabet.Length] })
@@ -66,6 +68,8 @@ try {
     $controllerToken = $null
     $adminToken = $null
     $agentToken = $null
+    $directorySecret = $null
+    $directoryUrl = 'https://chaos.egore4606.eu'
 
     if ((Test-Path -LiteralPath $serverConfigPath) -and (Test-Path -LiteralPath $accessPath)) {
         try {
@@ -75,15 +79,20 @@ try {
             $controllerToken = [string]$oldAccess.ControllerToken
             $adminToken = [string]$oldAccess.AdminToken
             $agentToken = [string]$oldServer.ChaosLink.AgentToken
+            $directorySecret = [string]$oldServer.ChaosLink.DirectorySecret
+            # An empty address is a deliberate choice not to use the shared website.
+            if ($oldServer.ChaosLink.PSObject.Properties['DirectoryUrl']) { $directoryUrl = [string]$oldServer.ChaosLink.DirectoryUrl }
         } catch {
             Write-Warning 'Старые настройки повреждены; будут созданы новые безопасные ключи.'
         }
     }
 
     if ([string]::IsNullOrWhiteSpace($room)) { $room = New-RoomCode }
-    if ([string]::IsNullOrWhiteSpace($controllerToken)) { $controllerToken = New-HexToken 18 }
+    if ([string]::IsNullOrWhiteSpace($controllerToken)) { $controllerToken = New-RoomCode 8 }
     if ([string]::IsNullOrWhiteSpace($adminToken)) { $adminToken = New-HexToken 18 }
     if ([string]::IsNullOrWhiteSpace($agentToken)) { $agentToken = New-HexToken 24 }
+
+    if ($directorySecret -notmatch '^[a-f0-9]{64}$') { $directorySecret = New-HexToken 32 }
 
     Write-JsonAtomic -Path $serverConfigPath -Value @{
         ChaosLink = @{
@@ -92,6 +101,9 @@ try {
             AdminToken = $adminToken
             AgentToken = $agentToken
             ExecutionLeadMs = 250
+            DirectoryUrl = $directoryUrl
+            DirectorySecret = $directorySecret
+            AccessPath = $accessPath
         }
     }
 

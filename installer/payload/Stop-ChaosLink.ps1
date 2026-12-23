@@ -1,6 +1,9 @@
 [CmdletBinding()]
 param([switch]$RemoveFirewallRule)
 
+# Without this, Windows with a non-Russian code page shows question marks instead of Cyrillic.
+try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch {}
+
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]::new($identity)
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -30,6 +33,16 @@ foreach ($name in @('agent', 'tunnel', 'server', 'console')) {
     }
     Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
 }
+# Remove the room from the website at once. If this fails, the entry expires by itself in two minutes.
+# The server is already stopped here, otherwise it could register the room again.
+if (Test-Path -LiteralPath (Join-Path $runtime 'directory.json')) {
+    try {
+        $withdrawal = Start-Process -FilePath $expectedExecutables.console -PassThru -WindowStyle Hidden `
+            -ArgumentList @('--withdraw', '--root', "`"$PSScriptRoot`"")
+        if (-not $withdrawal.WaitForExit(8000)) { $withdrawal.Kill() }
+    } catch {}
+}
+Remove-Item -LiteralPath (Join-Path $runtime 'directory.json') -Force -ErrorAction SilentlyContinue
 if ($RemoveFirewallRule) {
     Get-NetFirewallRule -DisplayName 'Chaos Link LAN' -ErrorAction SilentlyContinue |
         Remove-NetFirewallRule -ErrorAction SilentlyContinue

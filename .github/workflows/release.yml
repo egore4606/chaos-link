@@ -27,7 +27,7 @@ jobs:
       - name: Настроить Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
 
@@ -41,10 +41,10 @@ jobs:
         shell: pwsh
         run: |
           $version = '${{ github.ref_name }}' -replace '^v', ''
-          if ($version -notmatch '^\d+\.\d+\.\d+$') { $version = '0.6.1' }
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { $version = '0.7.0' }
           ./scripts/build-portable-installer.ps1 -Version $version
 
-      - name: Проверить тихую установку и удаление
+      - name: Проверить тихую установку и обновление
         shell: pwsh
         run: |
           $testRoot = Join-Path $env:RUNNER_TEMP 'Chaos Link installer test кириллица'
@@ -68,6 +68,15 @@ jobs:
               $before.AdminToken -ne $after.AdminToken) {
             throw 'Upgrade replaced existing room credentials.'
           }
+
+      - name: Проверить комнату, сайт и эффект на установленной копии
+        shell: pwsh
+        run: ./scripts/e2e-installed.ps1 -Root (Join-Path $env:RUNNER_TEMP 'Chaos Link installer test кириллица')
+
+      - name: Проверить удаление
+        shell: pwsh
+        run: |
+          $testRoot = Join-Path $env:RUNNER_TEMP 'Chaos Link installer test кириллица'
           $uninstaller = Get-ChildItem $testRoot -Filter 'unins*.exe' | Select-Object -First 1
           if (-not $uninstaller) { throw 'Inno Setup uninstaller was not installed.' }
           $uninstall = Start-Process $uninstaller.FullName -Wait -PassThru -ArgumentList @(

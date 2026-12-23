@@ -3,6 +3,10 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.Primitives;
+
+// Redirected output otherwise uses the Windows OEM code page and turns Cyrillic names into question marks.
+try { Console.OutputEncoding = new UTF8Encoding(false); } catch (IOException) { }
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.ConfigureHttpJsonOptions(options =>
@@ -11,6 +15,9 @@ builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
 });
 builder.Services.AddSingleton<RoomCoordinator>();
+builder.Services.AddSingleton<ConnectionGuard>();
+builder.Services.AddSingleton<DirectoryOptions>();
+builder.Services.AddHostedService<DirectoryRegistrar>();
 
 var app = builder.Build();
 app.UseDefaultFiles();
@@ -26,11 +33,22 @@ app.MapGet("/api/health", (RoomCoordinator rooms) => Results.Ok(new
     serverTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
 }));
 
-app.Map("/ws", async (HttpContext context, RoomCoordinator rooms) =>
+// Lets the website confirm that this tunnel really belongs to the PC that registers it.
+app.MapGet("/.well-known/chaos-link", (RoomCoordinator rooms, DirectoryOptions directory) => directory.Enabled
+    ? Results.Ok(new { app = "chaos-link", protocol = 1, room = rooms.RoomCode, proof = directory.Proof })
+    : Results.NotFound());
+
+app.Map("/ws", async (HttpContext context, RoomCoordinator rooms, ConnectionGuard guard) =>
 {
     if (!context.WebSockets.IsWebSocketRequest)
     {
         context.Response.StatusCode = StatusCodes.Status400BadRequest;
+        return;
+    }
+
+    if (!guard.IsAllowedOrigin(context))
+    {
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
         return;
     }
 
@@ -40,6 +58,8 @@ app.Map("/ws", async (HttpContext context, RoomCoordinator rooms) =>
     if (string.IsNullOrWhiteSpace(name)) name = role == "agent" ? "Игровой ПК" : "Друг";
     name = name[..Math.Min(name.Length, 24)];
 
+    var address = ConnectionGuard.ClientAddress(context);
+
     using var socket = await context.WebSockets.AcceptWebSocketAsync();
     using var authTimeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
     authTimeout.CancelAfter(TimeSpan.FromSeconds(5));
@@ -47,41 +67,48 @@ app.Map("/ws", async (HttpContext context, RoomCoordinator rooms) =>
     try
     {
         var authJson = await ReceiveTextAsync(socket, authTimeout.Token);
-        authMessage = JsonSerializer.Deserialize<ClientMessage>(authJson, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        authMessage = authJson is null ? null : JsonSerializer.Deserialize<ClientMessage>(authJson, new JsonSerializerOptions(JsonSerializerDefaults.Web));
     }
     catch (Exception exception) when (exception is JsonException or OperationCanceledException or WebSocketException)
     {
-        await socket.CloseAsync(WebSocketCloseStatus.PolicyViolation, "Authentication required", CancellationToken.None);
+        await RefuseAsync(socket, "Authentication required");
+        return;
+    }
+
+    if (guard.IsLockedOut(address))
+    {
+        await RefuseAsync(socket, "Too many attempts");
         return;
     }
 
     if (authMessage?.Type != "auth" || !rooms.CanConnect(room, role, authMessage.Token ?? ""))
     {
+        guard.RecordFailure(address);
         app.Logger.LogWarning("WebSocket authentication rejected: room={Room}, role={Role}, name={Name}", room, role, name);
-        await socket.CloseAsync(WebSocketCloseStatus.PolicyViolation, "Invalid credentials", CancellationToken.None);
+        await RefuseAsync(socket, "Invalid credentials");
         return;
     }
 
-    var connection = await rooms.AddAsync(socket, role, name, context.RequestAborted);
+    if (role == "controller" && rooms.ControllerCount >= RoomCoordinator.MaxControllers)
+    {
+        await RefuseAsync(socket, "Room is full");
+        return;
+    }
+
+    var connection = await rooms.AddAsync(socket, role, name, address, context.RequestAborted);
 
     try
     {
-        var buffer = new byte[8192];
+        var flood = new MessageBudget();
         while (socket.State == WebSocketState.Open && !context.RequestAborted.IsCancellationRequested)
         {
-            var result = await socket.ReceiveAsync(buffer, context.RequestAborted);
-            if (result.MessageType == WebSocketMessageType.Close) break;
-            if (result.MessageType != WebSocketMessageType.Text) continue;
-
-            using var stream = new MemoryStream();
-            stream.Write(buffer, 0, result.Count);
-            while (!result.EndOfMessage)
+            var json = await ReceiveTextAsync(socket, context.RequestAborted);
+            if (json is null) break;
+            if (role != "agent" && !flood.TryTake())
             {
-                result = await socket.ReceiveAsync(buffer, context.RequestAborted);
-                stream.Write(buffer, 0, result.Count);
+                await rooms.SendTooFastAsync(connection, context.RequestAborted);
+                continue;
             }
-
-            var json = Encoding.UTF8.GetString(stream.ToArray());
             await rooms.HandleAsync(connection, json, context.RequestAborted);
         }
     }
@@ -96,29 +123,80 @@ app.Map("/ws", async (HttpContext context, RoomCoordinator rooms) =>
 app.MapFallbackToFile("index.html");
 app.Run();
 
-static async Task<string> ReceiveTextAsync(WebSocket socket, CancellationToken ct)
+static async Task RefuseAsync(WebSocket socket, string reason)
 {
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+    try { await socket.CloseAsync(WebSocketCloseStatus.PolicyViolation, reason, timeout.Token); }
+    catch (Exception exception) when (exception is WebSocketException or OperationCanceledException or IOException) { socket.Abort(); }
+}
+
+// Returns null when the peer closes the connection.
+static async Task<string?> ReceiveTextAsync(WebSocket socket, CancellationToken ct)
+{
+    const int maximumBytes = 16 * 1024;
     var buffer = new byte[4096];
     using var stream = new MemoryStream();
     WebSocketReceiveResult result;
     do
     {
         result = await socket.ReceiveAsync(buffer, ct);
+        if (result.MessageType == WebSocketMessageType.Close) return null;
         if (result.MessageType != WebSocketMessageType.Text)
             throw new WebSocketException("Expected a text message");
+        if (stream.Length + result.Count > maximumBytes)
+            throw new WebSocketException("Message is too large");
         stream.Write(buffer, 0, result.Count);
     } while (!result.EndOfMessage);
     return Encoding.UTF8.GetString(stream.ToArray());
 }
 
-sealed class RoomCoordinator(IConfiguration configuration, ILogger<RoomCoordinator> logger)
+sealed class RoomCoordinator
 {
+    public const int MaxControllers = 60;
+    private readonly IConfiguration configuration;
+    private readonly ILogger<RoomCoordinator> logger;
+    private string _controllerToken;
+
+    public RoomCoordinator(IConfiguration configuration, ILogger<RoomCoordinator> logger)
+    {
+        this.configuration = configuration;
+        this.logger = logger;
+        RoomCode = configuration["ChaosLink:RoomCode"]?.ToUpperInvariant() ?? "K7M2";
+        AdminToken = configuration["ChaosLink:AdminToken"] ?? "admin-access";
+        AgentToken = configuration["ChaosLink:AgentToken"] ?? "agent-secret";
+        ExecutionLeadMs = configuration.GetValue("ChaosLink:ExecutionLeadMs", 250);
+        _controllerToken = ReadControllerToken();
+        ChangeToken.OnChange(configuration.GetReloadToken, () => _ = ApplyNewGuestPasswordAsync());
+    }
+
+    private string ReadControllerToken() => configuration["ChaosLink:ControllerToken"] ?? "friend-access";
+
+    // The host changed the guest password: old invitations stop working and current guests must sign in again.
+    private async Task ApplyNewGuestPasswordAsync()
+    {
+        var next = ReadControllerToken();
+        if (next.Length < 4 || Interlocked.Exchange(ref _controllerToken, next) == next) return;
+        logger.LogInformation("Guest password changed, disconnecting guests");
+        foreach (var client in _clients.Values.Where(client => client.Role == "controller"))
+        {
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                await client.SendLock.WaitAsync(timeout.Token);
+                try { await client.Socket.CloseOutputAsync(WebSocketCloseStatus.PolicyViolation, "Password changed", timeout.Token); }
+                finally { client.SendLock.Release(); }
+            }
+            catch (Exception exception) when (exception is WebSocketException or OperationCanceledException or ObjectDisposedException or IOException) { client.Socket.Abort(); }
+        }
+    }
+
     private readonly object _gate = new();
     private readonly ConcurrentDictionary<string, ClientConnection> _clients = new();
     private readonly Dictionary<string, long> _cooldowns = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> _cooldownOverrides = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, long> _activeUntil = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, long> _blockedUsersUntil = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, long> _blockedAddressesUntil = new(StringComparer.Ordinal);
     private readonly List<RoomEvent> _events = [];
     private readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Web)
     {
@@ -127,13 +205,12 @@ sealed class RoomCoordinator(IConfiguration configuration, ILogger<RoomCoordinat
 
     private bool _paused;
 
-    public string RoomCode { get; } = configuration["ChaosLink:RoomCode"]?.ToUpperInvariant() ?? "K7M2";
+    public string RoomCode { get; }
     public bool AgentConnected => _clients.Values.Any(client => client.Role == "agent" && client.Socket.State == WebSocketState.Open);
     public int ControllerCount => _clients.Values.Count(client => client.Role is "controller" or "admin" && client.Socket.State == WebSocketState.Open);
-    private string ControllerToken { get; } = configuration["ChaosLink:ControllerToken"] ?? "friend-access";
-    private string AdminToken { get; } = configuration["ChaosLink:AdminToken"] ?? "admin-access";
-    private string AgentToken { get; } = configuration["ChaosLink:AgentToken"] ?? "agent-secret";
-    private int ExecutionLeadMs { get; } = configuration.GetValue("ChaosLink:ExecutionLeadMs", 250);
+    private string AdminToken { get; }
+    private string AgentToken { get; }
+    private int ExecutionLeadMs { get; }
 
     private static readonly EffectDefinition[] Effects =
     [
@@ -150,17 +227,42 @@ sealed class RoomCoordinator(IConfiguration configuration, ILogger<RoomCoordinat
         new("screamer", "Скример", "Экран и звук", "volume-2", 90, 3)
     ];
 
-    public bool CanConnect(string room, string role, string token) =>
-        room == RoomCode && (role == "controller" && token == ControllerToken || role == "admin" && token == AdminToken || role == "agent" && token == AgentToken);
-
-    public async Task<ClientConnection> AddAsync(WebSocket socket, string role, string name, CancellationToken ct)
+    public bool CanConnect(string room, string role, string token) => room == RoomCode && role switch
     {
-        var connection = new ClientConnection(Guid.NewGuid().ToString("N"), role, name, socket);
+        "controller" => ConnectionGuard.SecretEquals(token, Volatile.Read(ref _controllerToken)),
+        "admin" => ConnectionGuard.SecretEquals(token, AdminToken),
+        "agent" => ConnectionGuard.SecretEquals(token, AgentToken),
+        _ => false
+    };
+
+    public async Task<ClientConnection> AddAsync(WebSocket socket, string role, string name, string? address, CancellationToken ct)
+    {
+        var connection = new ClientConnection(Guid.NewGuid().ToString("N"), role, name, address, socket);
         _clients[connection.Id] = connection;
         logger.LogInformation("WebSocket connected: role={Role}, name={Name}, id={ClientId}", role, name, connection.Id);
         await SendAsync(connection, Snapshot(), ct);
         await BroadcastSnapshotAsync(ct);
         return connection;
+    }
+
+    public Task SendTooFastAsync(ClientConnection connection, CancellationToken ct) =>
+        SendAsync(connection, new { type = "error", code = "too_fast", message = "Слишком много сообщений, подождите немного" }, ct);
+
+    // A block follows both the name and the address, so rejoining under a new nickname does not lift it.
+    private long BlockedUntilLocked(ClientConnection client) => client.Role != "controller" ? 0 : Math.Max(
+        _blockedUsersUntil.GetValueOrDefault(client.Name),
+        client.Address is null ? 0 : _blockedAddressesUntil.GetValueOrDefault(client.Address));
+
+    private void SetBlockLocked(ClientConnection client, long until)
+    {
+        if (until == 0)
+        {
+            _blockedUsersUntil.Remove(client.Name);
+            if (client.Address is not null) _blockedAddressesUntil.Remove(client.Address);
+            return;
+        }
+        _blockedUsersUntil[client.Name] = until;
+        if (client.Address is not null) _blockedAddressesUntil[client.Address] = until;
     }
 
     public async Task RemoveAsync(ClientConnection connection)
@@ -236,7 +338,7 @@ sealed class RoomCoordinator(IConfiguration configuration, ILogger<RoomCoordinat
                 rejectCode = "paused";
                 rejectMessage = "Система на паузе";
             }
-            else if (controller.Role == "controller" && _blockedUsersUntil.GetValueOrDefault(controller.Name) > now)
+            else if (BlockedUntilLocked(controller) > now)
             {
                 rejectCode = "user_blocked";
                 rejectMessage = "Администратор заблокировал ваши команды";
@@ -314,17 +416,17 @@ sealed class RoomCoordinator(IConfiguration configuration, ILogger<RoomCoordinat
                 targetName = target.Name;
                 if (blockSeconds == 0)
                 {
-                    _blockedUsersUntil.Remove(target.Name);
+                    SetBlockLocked(target, 0);
                     detail = "Пользователь разблокирован";
                 }
                 else if (blockSeconds == -1)
                 {
-                    _blockedUsersUntil[target.Name] = long.MaxValue;
+                    SetBlockLocked(target, long.MaxValue);
                     detail = "Пользователь заблокирован до ручной разблокировки";
                 }
                 else
                 {
-                    _blockedUsersUntil[target.Name] = Now() + blockSeconds * 1000L;
+                    SetBlockLocked(target, Now() + blockSeconds * 1000L);
                     detail = $"Пользователь заблокирован на {blockSeconds} секунд";
                 }
                 AddEventLocked(new RoomEvent(Guid.NewGuid().ToString("N"), Now(), admin.Name, "user_block", $"Блокировка: {target.Name}", "executed", detail));
@@ -411,7 +513,7 @@ sealed class RoomCoordinator(IConfiguration configuration, ILogger<RoomCoordinat
                 .Where(client => client.Role is "controller" or "admin" && client.Socket.State == WebSocketState.Open)
                 .Select(client =>
                 {
-                    var storedUntil = _blockedUsersUntil.GetValueOrDefault(client.Name);
+                    var storedUntil = BlockedUntilLocked(client);
                     var blockedPermanently = storedUntil == long.MaxValue;
                     return new
                     {
@@ -494,7 +596,7 @@ sealed class RoomCoordinator(IConfiguration configuration, ILogger<RoomCoordinat
     private static long Now() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 }
 
-sealed record ClientConnection(string Id, string Role, string Name, WebSocket Socket)
+sealed record ClientConnection(string Id, string Role, string Name, string? Address, WebSocket Socket)
 {
     public SemaphoreSlim SendLock { get; } = new(1, 1);
 }
