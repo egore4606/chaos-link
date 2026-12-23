@@ -20,3 +20,8 @@ screamer/images/*
 screamer/sounds/*
 !screamer/sounds/README.md
 AutoHotkey_*_setup.exe
+app/target/
+app/ui/dist/
+app/src-tauri/gen/
+app/src-tauri/resources/cloudflared.exe
+dist-app/
