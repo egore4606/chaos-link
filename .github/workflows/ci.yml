@@ -32,7 +32,7 @@ jobs:
       - name: Настроить Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
 
@@ -56,3 +56,33 @@ jobs:
             [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errors) | Out-Null
           }
           if ($errors.Count) { $errors | Format-List; throw 'PowerShell parser errors found.' }
+
+  room-server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Получить репозиторий
+        uses: actions/checkout@v7
+
+      - name: Настроить .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Настроить Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Проверить протокол комнаты и защиту подключений
+        run: |
+          dotnet publish apps/server -c Release -o "$RUNNER_TEMP/plain"
+          cp -r "$RUNNER_TEMP/plain" "$RUNNER_TEMP/guarded"
+          cat > "$RUNNER_TEMP/guarded/appsettings.Production.json" <<JSON
+          {"ChaosLink":{"RoomCode":"K7M2","ControllerToken":"friend-access","DirectoryUrl":"https://chaos.example","DirectorySecret":"$(openssl rand -hex 32)","AccessPath":"/nonexistent/access.json"}}
+          JSON
+          (cd "$RUNNER_TEMP/plain" && dotnet ChaosLink.Server.dll --urls http://127.0.0.1:5075 > ../plain.log 2>&1 &)
+          (cd "$RUNNER_TEMP/guarded" && dotnet ChaosLink.Server.dll --urls http://127.0.0.1:5076 > ../guarded.log 2>&1 &)
+          for port in 5075 5076; do curl --retry 30 --retry-connrefused --retry-delay 1 -fsS "http://127.0.0.1:$port/api/health"; done
+          node scripts/smoke-test.mjs
+          node scripts/room-guard-test.mjs 5076 "$RUNNER_TEMP/guarded/appsettings.Production.json"

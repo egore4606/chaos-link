@@ -7,6 +7,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Without this, Windows with a non-Russian code page shows question marks instead of Cyrillic.
+try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch {}
 $root = $PSScriptRoot
 $runtime = Join-Path $root 'runtime'
 $serverExe = Join-Path $root 'app\server\ChaosLink.Server.exe'
@@ -18,6 +20,7 @@ $tunnelPidFile = Join-Path $runtime 'tunnel.pid'
 $agentPidFile = Join-Path $runtime 'agent.pid'
 $consolePidFile = Join-Path $runtime 'console.pid'
 $accessPath = Join-Path $runtime 'access.json'
+$directoryPath = Join-Path $runtime 'directory.json'
 $tunnelOut = Join-Path $runtime 'tunnel.out.log'
 $tunnelErr = Join-Path $runtime 'tunnel.err.log'
 New-Item -ItemType Directory -Force -Path $runtime | Out-Null
@@ -67,16 +70,44 @@ function Find-PublicUrl {
     return $null
 }
 
+function Clear-PublicUrl {
+    # A quick tunnel gets a new address every time, so the previous one must not be offered to friends again.
+    if (-not (Test-Path -LiteralPath $accessPath)) { return }
+    $access = Get-Content -LiteralPath $accessPath -Raw | ConvertFrom-Json
+    if (-not $access.PublicUrl) { return }
+    $access.PublicUrl = ''
+    Write-Access $access
+}
+
+function Write-Access($access) {
+    # The server reads this file while it runs, so it is replaced in one step.
+    $access | ConvertTo-Json | Set-Content -LiteralPath "$accessPath.new" -Encoding utf8
+    Move-Item -LiteralPath "$accessPath.new" -Destination $accessPath -Force
+}
+
+function Wait-ForWebsite {
+    for ($attempt = 0; $attempt -lt 60; $attempt++) {
+        try {
+            $state = Get-Content -LiteralPath $directoryPath -Raw -ErrorAction Stop | ConvertFrom-Json
+            if ($state.Status -eq 'registered') { return $state }
+            if ($state.Error -eq 'update_required') { return $state }
+        } catch {}
+        Start-Sleep -Milliseconds 500
+    }
+    return $state
+}
+
 function Save-PublicUrl([string]$url) {
     $access = Get-Content -LiteralPath $accessPath -Raw | ConvertFrom-Json
     $access | Add-Member -NotePropertyName PublicUrl -NotePropertyValue $url -Force
-    $access | ConvertTo-Json | Set-Content -LiteralPath $accessPath -Encoding utf8
+    Write-Access $access
     return $access
 }
 
 $startedServer = $null
 $startedTunnel = $null
 try {
+    if (-not (Get-TrackedProcess $tunnelPidFile $cloudflared)) { Clear-PublicUrl }
     $server = Get-TrackedProcess $serverPidFile $serverExe
     $health = if ($server) { Wait-ForServer } else { $null }
     if ($server -and -not $health) {
@@ -165,10 +196,20 @@ try {
 }
 
 Write-Host 'CHAOS LINK ЗАПУЩЕН' -ForegroundColor Green
-Write-Host "Сайт: $publicUrl"
-Write-Host "Комната: $($access.RoomCode)"
-Write-Host "Ключ гостей: $($access.ControllerToken)"
-Write-Host "Ключ администратора: $($access.AdminToken)"
+Write-Host 'Регистрация комнаты на сайте...'
+$website = Wait-ForWebsite
+if ($website -and $website.Status -eq 'registered') {
+    Write-Host 'Ссылка для друзей (внутри уже есть код и пароль):' -ForegroundColor Cyan
+    Write-Host "$($website.JoinUrl)&key=$([Uri]::EscapeDataString($access.ControllerToken))" -ForegroundColor Green
+} else {
+    $reason = if ($website -and $website.Error) { $website.Error } else { 'нет ответа' }
+    Write-Host "Общий сайт пока недоступен ($reason). Программа продолжит попытки сама." -ForegroundColor Yellow
+    Write-Host "Сейчас друзья могут войти напрямую: $publicUrl"
+    Write-Host "Комната: $($access.RoomCode)"
+    Write-Host "Пароль друзей: $($access.ControllerToken)"
+}
+Write-Host "Админ-панель для вас: $publicUrl"
+Write-Host "Комната: $($access.RoomCode), пароль администратора: $($access.AdminToken)"
 Write-Host ''
 Write-Host 'Ниже откроется постоянная консоль логов и управления.'
 if ($SkipConsole) { return }

@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 Console.OutputEncoding = Encoding.UTF8;
 Console.InputEncoding = Encoding.UTF8;
@@ -9,6 +11,8 @@ Console.Title = "Chaos Link — управление и логи";
 var root = ReadArgument("--root") ?? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", ".."));
 var runtime = Path.Combine(root, "runtime");
 var accessPath = Path.Combine(runtime, "access.json");
+var directoryPath = Path.Combine(runtime, "directory.json");
+var serverConfigPath = Path.Combine(root, "app", "server", "appsettings.Production.json");
 var stopScript = Path.Combine(root, "Stop-ChaosLink.ps1");
 var controlScript = Path.Combine(root, "Control-ChaosLink.ps1");
 var outputLock = new object();
@@ -31,6 +35,8 @@ while (true)
         case "help" or "помощь" or "?": PrintHelp(); break;
         case "status" or "статус": await PrintStatusAsync(); break;
         case "info" or "доступ": PrintAccess(); break;
+        case "invite" or "ссылка": CopyInvitation(); break;
+        case "password" or "пароль": ChangeGuestPassword(); break;
         case "folder" or "папка": Process.Start(new ProcessStartInfo("explorer.exe", root) { UseShellExecute = true }); break;
         case "clear" or "очистить": Console.Clear(); PrintBanner(); break;
         case "restart" or "перезапуск":
@@ -70,7 +76,8 @@ void PrintBanner()
 
 void PrintHelp()
 {
-    WriteLine("Команды: status · info · restart · stop · folder · clear · help · exit", ConsoleColor.Cyan);
+    WriteLine("Команды: invite · password · status · info · restart · stop · folder · clear · help · exit", ConsoleColor.Cyan);
+    WriteLine("invite — скопировать ссылку для друзей, password — новый пароль друзей (старые ссылки перестанут работать).", ConsoleColor.DarkGray);
     WriteLine("Логи сервера, агента и туннеля появляются в этом окне автоматически.", ConsoleColor.DarkGray);
 }
 
@@ -81,12 +88,67 @@ void PrintAccess()
         using var document = JsonDocument.Parse(File.ReadAllText(accessPath));
         var data = document.RootElement;
         WriteLine("Данные для подключения:", ConsoleColor.Cyan);
-        WriteLine($"  Сайт: {ReadProperty(data, "PublicUrl", "ещё создаётся")}", ConsoleColor.White);
+        var invitation = ReadInvitation();
+        WriteLine($"  Ссылка для друзей: {invitation ?? "сайт пока не подтвердил комнату, проверьте позже командой info"}", invitation is null ? ConsoleColor.Yellow : ConsoleColor.Green);
+        WriteLine($"  Прямой адрес и админ-панель: {ReadProperty(data, "PublicUrl", "ещё создаётся")}", ConsoleColor.White);
         WriteLine($"  Код комнаты: {ReadProperty(data, "RoomCode", "—")}", ConsoleColor.White);
         WriteLine($"  Пароль друзей: {ReadProperty(data, "ControllerToken", "—")}", ConsoleColor.White);
         WriteLine($"  Пароль администратора: {ReadProperty(data, "AdminToken", "—")}", ConsoleColor.Yellow);
     }
     catch (Exception exception) { WriteLine($"Не удалось прочитать данные доступа: {exception.Message}", ConsoleColor.Red); }
+}
+
+// The password goes after '#', so browsers never send it to the website.
+string? ReadInvitation()
+{
+    try
+    {
+        using var site = JsonDocument.Parse(File.ReadAllText(directoryPath));
+        using var access = JsonDocument.Parse(File.ReadAllText(accessPath));
+        var link = ReadProperty(site.RootElement, "JoinUrl", "");
+        var password = ReadProperty(access.RootElement, "ControllerToken", "");
+        return link.Length == 0 || password.Length == 0 ? null : $"{link}&key={Uri.EscapeDataString(password)}";
+    }
+    catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException) { return null; }
+}
+
+void CopyInvitation()
+{
+    var invitation = ReadInvitation();
+    if (invitation is null) { WriteLine("Комната ещё не зарегистрирована на сайте. Команда info покажет прямой адрес.", ConsoleColor.Yellow); return; }
+    WriteLine(invitation, ConsoleColor.Green);
+    try
+    {
+        using var clip = Process.Start(new ProcessStartInfo("clip.exe") { RedirectStandardInput = true, UseShellExecute = false })!;
+        clip.StandardInput.Write(invitation);
+        clip.StandardInput.Close();
+        clip.WaitForExit(3000);
+        WriteLine("Ссылка скопирована. Отправьте её друзьям.", ConsoleColor.Cyan);
+    }
+    catch (Exception exception) { WriteLine($"Скопируйте ссылку вручную: {exception.Message}", ConsoleColor.Yellow); }
+}
+
+void ChangeGuestPassword()
+{
+    try
+    {
+        var password = RandomNumberGenerator.GetString("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", 8);
+        UpdateJson(accessPath, node => node["ControllerToken"] = password);
+        // The server watches this file and disconnects current guests as soon as it changes.
+        UpdateJson(serverConfigPath, node => node["ChaosLink"]!["ControllerToken"] = password);
+        WriteLine("Новый пароль друзей установлен. Старые ссылки больше не работают, гости отключены.", ConsoleColor.Green);
+        PrintAccess();
+    }
+    catch (Exception exception) { WriteLine($"Не удалось сменить пароль: {exception.Message}", ConsoleColor.Red); }
+}
+
+static void UpdateJson(string path, Action<JsonNode> change)
+{
+    var node = JsonNode.Parse(File.ReadAllText(path)) ?? throw new InvalidDataException($"Файл пуст: {path}");
+    change(node);
+    var temporary = path + ".new";
+    File.WriteAllText(temporary, node.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+    File.Move(temporary, path, true);
 }
 
 async Task PrintStatusAsync()

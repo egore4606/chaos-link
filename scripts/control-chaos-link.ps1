@@ -7,6 +7,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Without this, Windows with a non-Russian code page shows question marks instead of Cyrillic.
+try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch {}
 $installedLayout = Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Start-ChaosLink.ps1')
 $scriptRoot = if ($installedLayout) { $PSScriptRoot } else { Split-Path -Parent $PSScriptRoot }
 $startScript = if ($installedLayout) { Join-Path $scriptRoot 'Start-ChaosLink.ps1' } else { Join-Path $PSScriptRoot 'start-chaos-link.ps1' }
