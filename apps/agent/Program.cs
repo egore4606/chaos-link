@@ -153,6 +153,8 @@ sealed class AhkRunner : IDisposable
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
                 CreateNoWindow = true
             };
             startInfo.ArgumentList.Add(scriptPath);
@@ -180,7 +182,7 @@ sealed class AhkRunner : IDisposable
             var error = (await errorTask).Trim();
             return process.ExitCode == 0
                 ? ("executed", string.IsNullOrWhiteSpace(output) ? "Выполнено AutoHotkey" : output)
-                : ("failed", string.IsNullOrWhiteSpace(error) ? $"AutoHotkey завершился с кодом {process.ExitCode}" : error);
+                : ("failed", error.Length > 0 ? error : output.Length > 0 ? output : $"AutoHotkey завершился с кодом {process.ExitCode}");
         }
         catch (Exception exception)
         {

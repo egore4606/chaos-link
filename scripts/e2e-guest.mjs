@@ -32,5 +32,5 @@ socket.onmessage = event => {
   if (expected === 'refused') return finish(false, 'An outdated password was accepted')
   if (!sent && message.agentConnected) { sent = true; socket.send(JSON.stringify({ type: 'trigger', effectId: 'jump' })) }
   const result = message.events.find(item => item.effectId === 'jump' && item.status !== 'sent')
-  if (sent && result) finish(result.status === 'executed', `Effect on the PC: ${result.status} (${result.detail})`)
+  if (sent && result) finish(result.status === 'executed' && result.detail.startsWith('Выполнено'), `Effect on the PC: ${result.status} (${result.detail})`)
 }

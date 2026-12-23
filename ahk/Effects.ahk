@@ -48,7 +48,7 @@ ExecuteEffect(effectId, durationMs, seed, soundPath, imagePath) {
 }
 
 WriteLog(message) {
-    try FileAppend(message, "*")
+    try FileAppend(message, "*", "UTF-8-RAW")
 }
 
 HoldKey(key, durationMs) {
