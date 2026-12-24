@@ -38,7 +38,8 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, EnumWindows, GetForegroundWindow, GetWindowThreadProcessId,
-    IsWindowVisible, SetForegroundWindow, SW_SHOWNORMAL,
+    IsWindowVisible, MessageBoxW, SetForegroundWindow, IDYES, MB_ICONWARNING, MB_SETFOREGROUND,
+    MB_YESNO, SW_SHOWNORMAL,
 };
 
 const AUTOSTART_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -556,6 +557,28 @@ pub fn open_path_in_shell(target: &str) -> Result<(), String> {
         return Err(format!("ShellExecuteW failed with code {}", res as isize));
     }
     Ok(())
+}
+
+/// Explains why no window can appear when Microsoft Edge WebView2 is missing or broken (typical
+/// for Windows with Edge cut out) and offers Microsoft's own installer.
+pub fn report_missing_webview() {
+    let text = to_wide(match detect_windows_language() {
+        Language::Ru => "Chaos Link не может показать окно: на этом компьютере нет Microsoft Edge WebView2 или он повреждён.\n\nСкачать WebView2 с сайта Microsoft? Установи его и запусти Chaos Link снова.",
+        Language::En => "Chaos Link cannot show its window: Microsoft Edge WebView2 is missing or damaged on this computer.\n\nDownload WebView2 from Microsoft? Install it, then start Chaos Link again.",
+    });
+    let title = to_wide("Chaos Link");
+    // SAFETY: `text` and `title` are valid NUL-terminated UTF-16 buffers for the call.
+    let answer = unsafe {
+        MessageBoxW(
+            ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND,
+        )
+    };
+    if answer == IDYES {
+        let _ = open_path_in_shell("https://go.microsoft.com/fwlink/p/?LinkId=2124703");
+    }
 }
 
 /// Finds a visible top-level window belonging to `cs2.exe` using `EnumWindows` and

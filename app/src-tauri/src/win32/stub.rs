@@ -50,6 +50,7 @@ pub fn open_path_in_shell(_target: &str) -> Result<(), String> {
     Ok(())
 }
 pub fn signal_running_instance_to_quit_and_wait() {}
+pub fn report_missing_webview() {}
 pub fn show_running_instance() -> bool {
     false
 }

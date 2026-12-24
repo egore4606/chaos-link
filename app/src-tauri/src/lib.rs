@@ -12,8 +12,8 @@ use tauri::{Manager, RunEvent, WindowEvent};
 
 use crate::controller::AppController;
 use crate::platform::{
-    show_running_instance, signal_running_instance_to_quit_and_wait, wait_for_pid_exit,
-    ShutdownSignalGuard,
+    report_missing_webview, show_running_instance, signal_running_instance_to_quit_and_wait,
+    wait_for_pid_exit, ShutdownSignalGuard,
 };
 use crate::tray::{
     init_tray, open_main_window, show_or_recreate_main_window, MAIN_WINDOW_LABEL, MENU_COPY_LINK,
@@ -43,6 +43,11 @@ pub fn run() {
     // A second launch only brings the running copy to the front. This also works when that copy
     // runs as administrator, where the single-instance plugin cannot reach it.
     if show_running_instance() {
+        return;
+    }
+
+    if tauri::webview_version().is_err() {
+        report_missing_webview();
         return;
     }
 
