@@ -1,0 +1,130 @@
+# Chaos Link Windows App — Frontend Interface Contract
+
+This document defines the contract between the Rust / Tauri 2 backend (`app/src-tauri`) and the React 19 + TypeScript UI (`app/ui`).
+
+## Architecture Rules
+
+1. **Single snapshot + event stream**: The backend owns 100% of business logic, timers, room state, cooldowns, validation, persistence, and OS integration. The UI renders exclusively from one typed `AppState` snapshot fetched via `get_app_state` and updated via the `app-state-changed` event.
+2. **Typed client**: All backend calls go through `app/ui/src/api.ts` (`export const api: AppApi`). Never call `invoke(...)` directly from components.
+3. **Browser mock for Linux design work**: When `app/ui` runs in a regular browser (`npm run dev` in `app/ui` on Linux or macOS without Tauri), `api.ts` automatically loads `app/ui/src/mock.ts`. It simulates every command and exposes `api.applyMockScenario(scenario)` with 12 presets covering every UI state (first-start consent, stopped, starting, online with guests, paused, reconnecting, error, elevated game warning, hotkey conflict, legacy Inno migration, update + corrupt file + tray notices, and 3-second test countdown).
+4. **Localization**: All user-facing copy lives in two single-file dictionaries:
+   - `app/ui/src/i18n/en.ts` (defines the `Dictionary` type)
+   - `app/ui/src/i18n/ru.ts` (type-checked against `Dictionary`)
+5. **Tray memory unloading**: When the user closes the window with `closeToTray: true`, the backend destroys the WebView window to free RAM while the game runs. When reopened from the tray (or a second launch), the WebView mounts fresh, calls `api.getAppState()`, and restores the full live state automatically.
+
+---
+
+## Working on the UI in a Browser (Linux / macOS / Windows)
+
+```bash
+cd app/ui
+npm install
+npm run dev
+```
+
+Open `http://localhost:1420`. Because `__TAURI_INTERNALS__` is absent in a normal browser, `api.isMock` is `true` and the mock scenario switcher is available at the top of the page.
+
+---
+
+## Tauri Events
+
+| Event Name | Payload Type | Description |
+| --- | --- | --- |
+| `app-state-changed` | `AppState` | Emitted whenever room status, guests, active blocks, cooldowns, journal entries, settings, elevation detection, hotkey status, update notice, migration status, or test countdown changes. |
+
+---
+
+## Tauri Commands
+
+All commands are invoked via `app/ui/src/api.ts`. Argument keys follow Tauri's camelCase convention.
+
+| Command | Arguments | Returns | Notes |
+| --- | --- | --- | --- |
+| `get_app_state` | — | `AppState` | Returns the current complete backend snapshot. |
+| `accept_consent` | — | `AppState` | Persists first-start consent acceptance (`consentAccepted = true`). Required before `start_room` succeeds. |
+| `start_room` | — | `AppState` | Starts local loopback server (`127.0.0.1`), `cloudflared.exe` in a Win32 Job Object, and registers the room on `chaos.egore4606.eu`. Fails if consent is not accepted. |
+| `stop_room` | — | `AppState` | Cancels active effects, disconnects guests, withdraws room from website, terminates `cloudflared.exe`, stops local server. |
+| `set_paused` | `{ paused: boolean }` | `AppState` | Pauses or resumes the room. Pausing immediately cancels all active effects and releases inputs. |
+| `emergency_stop` | — | `AppState` | Immediately cancels all active/pending effects, releases all held keys/mouse buttons/hooks/overlays, and pauses the room. Same action as the global emergency hotkey (`Ctrl+Shift+F12` by default). |
+| `regenerate_password` | — | `AppState` | Generates a new 8-character guest password, persists it via DPAPI, updates the invitation link, and disconnects all connected guests with WebSocket close code `1008` and reason `"Password changed"`. |
+| `copy_invitation_link` | — | `void` | Copies the current full invitation link (`https://chaos.egore4606.eu/join#room=<code>&key=<password>`) to the system clipboard. Fails if room is not online. |
+| `block_guest` | `{ guestId: string, seconds: number }` | `AppState` | Blocks/unblocks a connected guest by both name (case-insensitive) and IP (`/64` for IPv6). `seconds`: `30` (30 s), `-1` (until manually unblocked), `0` (unblock), or `1..3600`. |
+| `unblock_entry` | `{ blockId: string }` | `AppState` | Removes a stored block entry from `activeBlocks` (works even after the guest disconnected). |
+| `update_effect_config` | `{ effectId: EffectId, patch: EffectConfigPatch }` | `AppState` | Updates `enabled`, `cooldownSeconds` (`0..3600`), and/or `durationSeconds` (clamped to the effect's supported bounds) and persists settings. Disabled effects are removed from guest snapshots and rejected if triggered. |
+| `test_effect` | `{ effectId: EffectId }` | `AppState` | Starts a 3-second countdown (`pendingTest`), then executes the effect natively and records the outcome in the journal. Works even while the room is stopped. |
+| `cancel_test_effect` | — | `AppState` | Cancels an active 3-second effect test countdown before execution. |
+| `update_settings` | `{ patch: SettingsPatch }` | `AppState` | Updates any subset of `language`, `startWithWindows` (syncs HKCU `Run`), `autoStartRoom`, `closeToTray`, `emergencyHotkey` (validates and re-registers global Win32 hotkey), `checkUpdates`, `screamerImagesDir`, `screamerSoundsDir`. |
+| `open_screamer_folder` | `{ kind: 'images' \| 'sounds' }` | `void` | Creates the folder if missing and opens it in Windows Explorer. |
+| `choose_screamer_folder` | `{ kind: 'images' \| 'sounds' }` | `AppState \| null` | Opens a native folder picker dialog; saves and returns updated state or `null` if cancelled. |
+| `refresh_screamer_counts` | — | `AppState` | Rescans configured screamer folders and updates `screamerFolders.imageCount` and `soundCount`. |
+| `export_diagnostics` | — | `string \| null` | Opens a native Save dialog and writes a `.zip` containing `diagnostics.json`, `settings-sanitized.json`, and rotated `logs/*.log` with all secrets/passwords redacted. Returns saved path or `null` if cancelled. |
+| `delete_all_data` | — | `void` | Stops room (withdrawing from website), removes HKCU autostart, deletes `%APPDATA%\ChaosLink` and `%LOCALAPPDATA%\ChaosLink-data`, and exits cleanly. |
+| `restart_as_administrator` | — | `void` | Launches an elevated copy via UAC (`runas` with `--wait-pid`), then withdraws the room and exits the current instance cleanly. If UAC is cancelled, returns an error and leaves the current instance running. |
+| `check_for_updates` | `{ force: boolean }` | `AppState` | Checks GitHub Releases API (`releases/latest`) for a newer semver release. When `force` is `false`, runs at most once per 24 hours and only if `settings.checkUpdates` is `true`. Never downloads binaries. |
+| `open_update_page` | — | `void` | Opens `updateAvailable.releaseUrl` (validated `https://github.com/egore4606/chaos-link/...`) in the default browser. |
+| `run_legacy_migration` | `{ removeOld: boolean }` | `AppState` | Copies and SHA-256-verifies screamer files from the old Inno Setup install (`%LOCALAPPDATA%\ChaosLink`), imports `DirectorySecret`, room code, guest password, and stored cooldowns into DPAPI/settings, and — only after every verification passes — runs the old Inno uninstaller if `removeOld` is `true`. |
+| `dismiss_legacy_migration` | — | `AppState` | Hides the legacy migration banner and marks migration skipped/done. |
+| `dismiss_corrupt_notice` | — | `AppState` | Clears `corruptFiles` notices from the current session. |
+| `dismiss_tray_notice` | — | `AppState` | Clears the one-time tray explanation banner (`showTrayNotice = false`). |
+| `clear_journal` | — | `AppState` | Clears the in-memory event journal (does not touch rotated log files on disk). |
+
+---
+
+## TypeScript Types
+
+Authoritative source: `app/ui/src/types.ts` (mirrors `app/core/src/models.rs` with `camelCase` JSON serialization).
+
+### Core Enums & Unions
+
+- `Language`: `'ru' | 'en'`
+- `EffectId`: `'knife' | 'reload' | 'jump' | 'drop_weapon' | 'mouse_jerk' | 'hold_ctrl' | 'block_wasd' | 'block_lmb' | 'grenade_feet' | 'flash' | 'screamer'`
+- `RoomStep`: `'starting_server' | 'starting_tunnel' | 'registering_room' | 'reconnecting_tunnel' | 're_registering_room'`
+- `RoomStatus`:
+  - `{ kind: 'stopped' }`
+  - `{ kind: 'starting'; step: RoomStep }`
+  - `{ kind: 'online'; startedAt: number }`
+  - `{ kind: 'reconnecting'; step: RoomStep; attempt: number; reason: string | null }`
+  - `{ kind: 'error'; error: { code: string; detail: string | null } }`
+- `MigrationStatus`: `'available' | 'in_progress' | 'completed' | 'failed' | 'dismissed'`
+- `ScreamerFolderKind`: `'images' | 'sounds'`
+
+### Snapshot (`AppState`)
+
+```ts
+export interface AppState {
+  appVersion: string
+  serverTime: number                  // Unix ms from backend for drift-free countdowns
+  roomStatus: RoomStatus
+  paused: boolean
+  invitation: InvitationInfo          // invitationUrl, roomCode, localRoom, guestPassword, tunnelUrl
+  guests: GuestInfo[]                 // id, name, joinedAt, lastActionAt, lastActionEffectId, blockedUntil, blockedPermanently
+  activeBlocks: BlockEntry[]          // id, name, hasAddressBlock, blockedUntil, blockedPermanently
+  effects: EffectView[]               // all 11 effects: config + supportsDuration/bounds + nextAvailableAt + activeUntil
+  pendingTest: PendingTestInfo | null // { effectId, executeAt } during 3-second countdown
+  journal: JournalEntry[]             // newest-first, up to 500 entries
+  settings: AppSettings               // persisted non-secret settings
+  screamerFolders: ScreamerFoldersInfo // imagesDir, soundsDir, imageCount, soundCount
+  elevated: ElevatedStatus            // appIsElevated, foregroundIsElevated, foregroundProcess
+  hotkey: HotkeyStatus                // shortcut, registered, conflict, error
+  updateAvailable: UpdateInfo | null  // version, releaseUrl, publishedAt
+  legacyMigration: LegacyMigrationInfo | null
+  corruptFiles: CorruptFileNotice[]   // quarantined corrupt settings/secrets notices
+  showTrayNotice: boolean             // shown once when close-to-tray first happens
+}
+```
+
+### Room Error Codes
+
+The backend emits structured `RoomError.code` values so the UI renders localized explanations and recovery guidance from `i18n/{ru,en}.ts`:
+
+- `cloudflared_missing`
+- `invalid_directory_url`
+- `invalid_directory_secret`
+- `server_bind_failed`
+- `tunnel_spawn_failed`
+- `update_required`
+- `http_client_error`
+
+### Countdown Synchronization
+
+All timestamps (`serverTime`, `nextAvailableAt`, `activeUntil`, `blockedUntil`, `pendingTest.executeAt`, `joinedAt`, `lastActionAt`, `journal[].timestamp`) are Unix epoch milliseconds. Compute `offset = state.serverTime - Date.now()` on each snapshot and compare target timestamps against `Date.now() + offset` so countdowns remain accurate even if system clocks skew.

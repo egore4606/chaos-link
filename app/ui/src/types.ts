@@ -1,0 +1,253 @@
+export type Language = 'ru' | 'en'
+
+export type EffectId =
+  | 'knife'
+  | 'reload'
+  | 'jump'
+  | 'drop_weapon'
+  | 'mouse_jerk'
+  | 'hold_ctrl'
+  | 'block_wasd'
+  | 'block_lmb'
+  | 'grenade_feet'
+  | 'flash'
+  | 'screamer'
+
+export interface EffectConfig {
+  enabled: boolean
+  cooldownSeconds: number
+  durationSeconds: number
+}
+
+export interface EffectView {
+  id: EffectId
+  defaultLabel: string
+  category: string
+  icon: string
+  enabled: boolean
+  cooldownSeconds: number
+  durationSeconds: number
+  supportsDuration: boolean
+  minDurationSeconds: number
+  maxDurationSeconds: number
+  nextAvailableAt: number
+  activeUntil: number
+}
+
+export type RoomStep =
+  | 'starting_server'
+  | 'starting_tunnel'
+  | 'registering_room'
+  | 'reconnecting_tunnel'
+  | 're_registering_room'
+
+export interface RoomError {
+  code: string
+  detail: string | null
+}
+
+export type RoomStatus =
+  | { kind: 'stopped' }
+  | { kind: 'starting'; step: RoomStep }
+  | { kind: 'online'; startedAt: number }
+  | { kind: 'reconnecting'; step: RoomStep; attempt: number; reason: string | null }
+  | { kind: 'error'; error: RoomError }
+
+export interface InvitationInfo {
+  invitationUrl: string | null
+  roomCode: string | null
+  localRoom: string
+  guestPassword: string
+  tunnelUrl: string | null
+}
+
+export interface GuestInfo {
+  id: string
+  name: string
+  joinedAt: number
+  lastActionAt: number | null
+  lastActionEffectId: EffectId | null
+  blockedUntil: number
+  blockedPermanently: boolean
+}
+
+export interface BlockEntry {
+  id: string
+  name: string
+  hasAddressBlock: boolean
+  blockedUntil: number
+  blockedPermanently: boolean
+}
+
+export interface JournalEntry {
+  eventId: string
+  timestamp: number
+  actor: string
+  effectId: string
+  effectLabel: string
+  status: string
+  detail: string
+}
+
+export interface PendingTestInfo {
+  effectId: EffectId
+  executeAt: number
+}
+
+export interface ElevatedStatus {
+  appIsElevated: boolean
+  foregroundIsElevated: boolean
+  foregroundProcess: string | null
+}
+
+export interface HotkeyStatus {
+  shortcut: string
+  registered: boolean
+  conflict: boolean
+  error: string | null
+}
+
+export interface UpdateInfo {
+  version: string
+  releaseUrl: string
+  publishedAt: string | null
+}
+
+export interface CorruptFileNotice {
+  fileName: string
+  backupPath: string
+  reason: string
+}
+
+export type MigrationStatus =
+  | 'available'
+  | 'in_progress'
+  | 'completed'
+  | 'failed'
+  | 'dismissed'
+
+export interface LegacyMigrationInfo {
+  status: MigrationStatus
+  installDir: string
+  hasDirectorySecret: boolean
+  roomCode: string | null
+  hasGuestPassword: boolean
+  screamerImageCount: number
+  screamerSoundCount: number
+  hasUninstaller: boolean
+  error: string | null
+}
+
+export interface ScreamerFoldersInfo {
+  imagesDir: string
+  soundsDir: string
+  imageCount: number
+  soundCount: number
+}
+
+export interface AppSettings {
+  schemaVersion: number
+  language: Language
+  consentAccepted: boolean
+  consentVersion: number
+  startWithWindows: boolean
+  autoStartRoom: boolean
+  closeToTray: boolean
+  trayExplained: boolean
+  emergencyHotkey: string
+  checkUpdates: boolean
+  lastUpdateCheckAt: number | null
+  directoryUrl: string
+  localRoom: string
+  screamerImagesDir: string
+  screamerSoundsDir: string
+  legacyMigrationDone: boolean
+  effects: Record<EffectId, EffectConfig>
+}
+
+export interface AppState {
+  appVersion: string
+  serverTime: number
+  roomStatus: RoomStatus
+  paused: boolean
+  invitation: InvitationInfo
+  guests: GuestInfo[]
+  activeBlocks: BlockEntry[]
+  effects: EffectView[]
+  pendingTest: PendingTestInfo | null
+  journal: JournalEntry[]
+  settings: AppSettings
+  screamerFolders: ScreamerFoldersInfo
+  elevated: ElevatedStatus
+  hotkey: HotkeyStatus
+  updateAvailable: UpdateInfo | null
+  legacyMigration: LegacyMigrationInfo | null
+  corruptFiles: CorruptFileNotice[]
+  showTrayNotice: boolean
+}
+
+export interface EffectConfigPatch {
+  enabled?: boolean
+  cooldownSeconds?: number
+  durationSeconds?: number
+}
+
+export interface SettingsPatch {
+  language?: Language
+  startWithWindows?: boolean
+  autoStartRoom?: boolean
+  closeToTray?: boolean
+  emergencyHotkey?: string
+  checkUpdates?: boolean
+  screamerImagesDir?: string
+  screamerSoundsDir?: string
+}
+
+export type ScreamerFolderKind = 'images' | 'sounds'
+
+export type MockScenario =
+  | 'first_start'
+  | 'stopped'
+  | 'starting'
+  | 'online'
+  | 'paused'
+  | 'reconnecting'
+  | 'error'
+  | 'elevated_game'
+  | 'hotkey_conflict'
+  | 'legacy_migration'
+  | 'update_and_corrupt'
+  | 'testing_effect'
+
+export interface AppApi {
+  readonly isMock: boolean
+  getAppState(): Promise<AppState>
+  onStateChanged(listener: (state: AppState) => void): Promise<() => void>
+  acceptConsent(): Promise<AppState>
+  startRoom(): Promise<AppState>
+  stopRoom(): Promise<AppState>
+  setPaused(paused: boolean): Promise<AppState>
+  emergencyStop(): Promise<AppState>
+  regeneratePassword(): Promise<AppState>
+  copyInvitationLink(): Promise<void>
+  blockGuest(guestId: string, seconds: number): Promise<AppState>
+  unblockEntry(blockId: string): Promise<AppState>
+  updateEffectConfig(effectId: EffectId, patch: EffectConfigPatch): Promise<AppState>
+  testEffect(effectId: EffectId): Promise<AppState>
+  cancelTestEffect(): Promise<AppState>
+  updateSettings(patch: SettingsPatch): Promise<AppState>
+  openScreamerFolder(kind: ScreamerFolderKind): Promise<void>
+  chooseScreamerFolder(kind: ScreamerFolderKind): Promise<AppState | null>
+  refreshScreamerCounts(): Promise<AppState>
+  exportDiagnostics(): Promise<string | null>
+  deleteAllData(): Promise<void>
+  restartAsAdministrator(): Promise<void>
+  checkForUpdates(force: boolean): Promise<AppState>
+  openUpdatePage(): Promise<void>
+  runLegacyMigration(removeOld: boolean): Promise<AppState>
+  dismissLegacyMigration(): Promise<AppState>
+  dismissCorruptNotice(): Promise<AppState>
+  dismissTrayNotice(): Promise<AppState>
+  clearJournal(): Promise<AppState>
+  applyMockScenario?(scenario: MockScenario): void
+}
