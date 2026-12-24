@@ -218,6 +218,7 @@ export type MockScenario =
   | 'legacy_migration'
   | 'update_and_corrupt'
   | 'testing_effect'
+  | 'closing'
 
 export interface AppApi {
   readonly isMock: boolean
@@ -247,7 +248,10 @@ export interface AppApi {
   runLegacyMigration(removeOld: boolean): Promise<AppState>
   dismissLegacyMigration(): Promise<AppState>
   dismissCorruptNotice(): Promise<AppState>
+  /** Closes the question about closing without an answer. */
   dismissTrayNotice(): Promise<AppState>
+  /** Answers it: stay in the tray or quit. The choice is remembered. */
+  chooseCloseBehavior(toTray: boolean): Promise<void>
   clearJournal(): Promise<AppState>
   applyMockScenario?(scenario: MockScenario): void
 }

@@ -1,244 +1,289 @@
-import type { EffectId, MockScenario, RoomStep } from '../types'
+import type { EffectId, RoomStep } from '../types'
 
-export const en = {
-  appName: 'Chaos Link',
-  versionLabel: 'Version',
-  loading: 'Loading Chaos Link…',
-  languageName: {
-    ru: 'Русский',
-    en: 'English',
-  },
-  tabs: {
-    room: 'Room & Guests',
-    effects: 'Effects',
-    journal: 'Event Journal',
-    settings: 'Settings',
-  },
-  consent: {
-    title: 'Before you start Chaos Link',
-    intro:
-      'Please read and confirm that you understand how Chaos Link works on your computer.',
-    items: [
-      'What friends can do: anyone with your invitation link and password can trigger keyboard and mouse inputs, block movement or left-click temporarily, flash the screen, and play screamer images and sounds on your PC.',
-      'Photosensitivity warning: the flash and screamer effects produce sudden full-screen flashes, rapid animations, and loud sounds. Do not use them if you or viewers are sensitive to flashing lights.',
-      'Anti-cheat notice: Chaos Link only uses standard Windows input and overlays (it never reads game memory, injects DLLs, or touches game files), but third-party input automation is never guaranteed compatible with anti-cheat systems.',
-      'Private matches advised: use Chaos Link in private or custom matches with friends, and stop or pause the room whenever input automation is not allowed.',
-    ],
-    emergencyNote: 'You can stop every effect immediately at any time with the emergency hotkey:',
-    acceptButton: 'I understand and agree',
-  },
-  banners: {
-    elevatedTitle: 'Elevated game window detected',
-    elevatedBody:
-      'The active window is running as administrator, so Windows will ignore Chaos Link keyboard and mouse input until Chaos Link is also elevated.',
-    elevatedProcess: 'Detected process',
-    restartAdminButton: 'Restart as administrator',
-    runningElevatedBadge: 'Running as administrator',
-    hotkeyConflictTitle: 'Emergency hotkey conflict',
-    hotkeyConflictBody:
-      'Another program already registered this hotkey. Change the emergency hotkey in Settings so you can always stop effects immediately.',
-    corruptTitle: 'Corrupted file was reset to defaults',
-    corruptBody: 'A corrupted file was moved aside and replaced with defaults:',
-    dismissButton: 'Dismiss',
-    updateTitle: 'Update available',
-    updateBody: 'A newer version of Chaos Link is available on GitHub.',
-    openDownloadPage: 'Open download page',
-    trayNoticeTitle: 'Minimized to system tray',
-    trayNoticeBody:
-      'Closing the window keeps Chaos Link running in the tray (with the UI window unloaded to save memory). Click the tray icon to reopen it, or right-click → Quit to exit completely.',
-    migrationTitle: 'Previous Chaos Link installation detected',
-    migrationBody:
-      'An older Inno Setup installation was found. You can import your room secret (keeping your room link), password, settings, and screamer files before removing the old version.',
-    migrationRoomCode: 'Room code',
-    migrationSecretYes: 'Directory secret found (room code will be preserved)',
-    migrationSecretNo: 'Directory secret not found',
-    migrationScreamerCounts: 'Screamer files found',
-    migrationImportAndRemove: 'Import data and remove old version',
-    migrationImportOnly: 'Import data only',
-    migrationSkip: 'Skip',
-    migrationInProgress: 'Copying and verifying files…',
-    migrationCompleted: 'Migration completed successfully.',
-    migrationFailed: 'Migration failed (old files were not deleted):',
-  },
+type Pair = readonly [title: string, text: string]
+
+export interface Dictionary {
+  loading: string
+  tabs: Record<'room' | 'effects' | 'journal' | 'settings', string>
+  stopAll: string
+  stopAllHint: string
+  cancel: string
+  hide: string
+  failed: string
+  consent: { title: string; items: Pair[]; stop: string; stopText: string; accept: string }
+  status: {
+    stopped: string; stoppedText: string; starting: string; steps: Record<RoomStep, string>; online: string; alone: string
+    guests(n: number): string; paused: string; pausedText: string; reconnecting: string; attempt(n: number): string; error: string
+    pill: Record<'stopped' | 'starting' | 'online' | 'paused' | 'reconnecting' | 'error', string>
+  }
   room: {
-    heading: 'Room',
-    startButton: 'Start room',
-    stopButton: 'Stop room',
-    pauseButton: 'Pause room',
-    resumeButton: 'Resume room',
-    emergencyStopButton: 'Emergency stop',
-    status: {
-      stopped: 'Stopped',
-      starting: 'Starting',
-      online: 'Online',
-      paused: 'Online (Paused)',
-      reconnecting: 'Reconnecting',
-      error: 'Error',
-    },
-    steps: {
-      starting_server: 'Starting local room server…',
-      starting_tunnel: 'Opening Cloudflare tunnel…',
-      registering_room: 'Registering room on website…',
-      reconnecting_tunnel: 'Reconnecting Cloudflare tunnel…',
-      re_registering_room: 'Re-registering room on website…',
-    } as Record<RoomStep, string>,
-    attemptLabel: 'Attempt',
-    errors: {
-      cloudflared_missing: {
-        reason: 'cloudflared.exe was not found in the application folder.',
-        hint: 'Reinstall Chaos Link so the bundled cloudflared.exe component is restored.',
-      },
-      invalid_directory_url: {
-        reason: 'The configured website directory URL is invalid.',
-        hint: 'Reset settings or verify directoryUrl in settings.json.',
-      },
-      invalid_directory_secret: {
-        reason: 'The directory secret is missing or malformed.',
-        hint: 'Delete data or regenerate secrets in Settings.',
-      },
-      server_bind_failed: {
-        reason: 'Could not bind the local loopback server on 127.0.0.1.',
-        hint: 'Check local security software and try starting the room again.',
-      },
-      tunnel_spawn_failed: {
-        reason: 'Failed to launch cloudflared.exe.',
-        hint: 'Check if antivirus quarantined cloudflared.exe or reinstall Chaos Link.',
-      },
-      update_required: {
-        reason: 'The shared website requires a newer version of Chaos Link.',
-        hint: 'Open the GitHub Releases page and install the latest version.',
-      },
-      unknown: {
-        reason: 'Room could not stay online.',
-        hint: 'Check your internet connection and try starting the room again.',
-      },
-    },
-  },
-  invitation: {
-    heading: 'Invitation',
-    notOnline: 'Start the room to generate an active invitation link for friends.',
-    linkLabel: 'Invitation link',
-    codeLabel: 'Room code',
-    passwordLabel: 'Guest password',
-    copyLinkButton: 'Copy link',
-    copiedFeedback: 'Copied!',
-    newPasswordButton: 'New password',
-    newPasswordNote:
-      'Generating a new password disconnects all current guests and invalidates old links.',
-  },
+    open: string; retry: string; close: string; closing: string; pause: string; resume: string; code: string; password: string
+    copy: string; copied: string; copyNote: string; newPassword: string; newPasswordTitle: string; newPasswordText: string; steps: Pair[]
+  }
+  errors: Record<string, Pair> & { unknown: Pair }
   guests: {
-    heading: 'Connected guests',
-    empty: 'No guests connected yet.',
-    columns: {
-      name: 'Name',
-      joinedAt: 'Joined',
-      lastAction: 'Last action',
-      status: 'Status',
-      actions: 'Actions',
-    },
-    noAction: '—',
-    statusActive: 'Active',
-    statusBlockedTemp: 'Blocked',
-    statusBlockedPerm: 'Blocked until unblocked',
-    block30s: 'Block 30 s',
-    blockPermanent: 'Block until unblocked',
-    unblock: 'Unblock',
-    activeBlocksHeading: 'Active blocks',
-    addressBlockNote: 'name + IP',
-  },
+    title: string; empty: string; idle: string; last(effect: string, ago: string): string; mute: string; block: string
+    unblock: string; blockedFor(time: string): string; blocked: string; gone: string
+  }
+  feed: string
+  groups: Record<'move' | 'weapon' | 'screen', string>
   effects: {
-    heading: 'Effects',
-    enabledColumn: 'Enabled',
-    nameColumn: 'Effect',
-    cooldownColumn: 'Cooldown (0–3600 s)',
-    durationColumn: 'Duration (s)',
-    stateColumn: 'State',
-    testColumn: 'Test',
-    testButton: 'Test (3 s)',
-    cancelTestButton: 'Cancel test',
-    testCountdownPrefix: 'Running test in',
-    secondsSuffix: 's',
-    notApplicable: '—',
-    stateDisabled: 'Disabled (hidden from guests)',
-    stateReady: 'Ready',
-    stateCooldown: 'Cooldown',
-    stateActive: 'Active',
-    names: {
-      knife: 'Pull out knife',
-      reload: 'Reload',
-      jump: 'Jump',
-      drop_weapon: 'Drop weapon',
-      mouse_jerk: 'Mouse jerk',
-      hold_ctrl: 'Hold Ctrl',
-      block_wasd: 'Block WASD',
-      block_lmb: 'Block LMB',
-      grenade_feet: 'Grenade at feet',
-      flash: 'White flash',
-      screamer: 'Screamer',
-    } as Record<EffectId, string>,
-  },
+    names: Record<EffectId, string>; about: Record<EffectId, string>; off: string; every(time: string): string; noBreak: string
+    wait(time: string): string; active: string; allowed: string; cooldown: string; duration: string; test: string; testHint: string
+    testing(n: number): string; testCancel: string; scene: string; less: string; more: string; images(n: number): string
+    sounds(n: number): string; imagesNote: string; soundsNote: string; noMedia: string; openFolder: string; chooseFolder: string
+  }
   journal: {
-    heading: 'Event journal (last 500)',
-    clearButton: 'Clear journal',
-    empty: 'No events yet.',
-    columns: {
-      time: 'Time',
-      actor: 'Who',
-      effect: 'What',
-      status: 'Result',
-      detail: 'Detail',
-    },
-    statuses: {
-      sent: 'Sent',
-      executed: 'Executed',
-      failed: 'Failed',
-      rejected: 'Rejected',
-    } as Record<string, string>,
-  },
+    title: string; note: string; clear: string; empty: string; you: string; test: string; hotkey: string; paused: string
+    resumed: string; blockedForever(name: string): string; blockedFor(name: string, time: string): string; unblocked(name: string): string
+    sent: string; done: string; failed: string
+    reasons: Record<'cancelled' | 'noGame' | 'noFocus' | 'elevated' | 'timeout' | 'refused', string>
+  }
   settings: {
-    heading: 'Settings',
-    languageLabel: 'Interface language',
-    startWithWindowsLabel: 'Start Chaos Link with Windows',
-    autoStartRoomLabel: 'Start room automatically when Chaos Link opens',
-    closeToTrayLabel: 'Close button minimizes to system tray (unloads window to save memory)',
-    emergencyHotkeyLabel: 'Emergency stop global hotkey',
-    applyHotkeyButton: 'Apply hotkey',
-    checkUpdatesLabel: 'Check GitHub for new releases once a day',
-    checkUpdatesNowButton: 'Check for updates now',
-    noUpdatesFeedback: 'You are on the latest version.',
-    screamerHeading: 'Screamer media folders',
-    screamerImagesLabel: 'Images folder (PNG, JPG, animated GIF, WebP)',
-    screamerSoundsLabel: 'Sounds folder (WAV, MP3, OGG)',
-    filesCount: 'files',
-    openFolderButton: 'Open folder',
-    chooseFolderButton: 'Choose folder',
-    refreshCountsButton: 'Refresh counts',
-    diagnosticsHeading: 'Diagnostics & data',
-    exportDiagnosticsButton: 'Export diagnostics (.zip)',
-    exportSuccessPrefix: 'Diagnostics saved to:',
-    deleteAllDataButton: 'Delete all my data',
-    deleteAllConfirmText:
-      'Are you sure? This stops the room, removes autostart, and permanently deletes all settings, secrets, logs, and default screamer files, then closes Chaos Link.',
-    confirmDeleteButton: 'Yes, delete everything',
-    cancelButton: 'Cancel',
-  },
-  mock: {
-    toolbarTitle: 'Browser Mock Mode — Designer Scenario Switcher',
-    scenarios: {
-      first_start: 'First start (Consent)',
-      stopped: 'Stopped',
-      starting: 'Starting (Tunnel)',
-      online: 'Online (3 guests)',
-      paused: 'Online (Paused)',
-      reconnecting: 'Reconnecting',
-      error: 'Error state',
-      elevated_game: 'Elevated game warning',
-      hotkey_conflict: 'Hotkey conflict',
-      legacy_migration: 'Legacy Inno migration',
-      update_and_corrupt: 'Update + Corrupt + Tray notices',
-      testing_effect: 'Effect test countdown (3 s)',
-    } as Record<MockScenario, string>,
-  },
+    launch: string; startWithWindows: string; startWithWindowsNote: string; autoStartRoom: string; autoStartRoomNote: string
+    closeToTray: string; closeToTrayNote: string; emergency: string; emergencyNote: string; changeHotkey: string; pressHotkey: string
+    hotkeyRule: string; language: string; updates: string; checkUpdates: string; checkUpdatesNote: string; checkNow: string
+    checking: string; upToDate: string; data: string; diagnostics: string; diagnosticsNote: string; save: string
+    saved(path: string): string; deleteAll: string; deleteAllNote: string; delete: string; deleteTitle: string; deleteText: string
+    deleteConfirm: string; version(v: string): string
+  }
+  notices: {
+    elevated: string; elevatedOther: string; elevatedText: string; restart: string; hotkey: string; hotkeyText(keys: string): string
+    chooseHotkey: string; corrupt: string; corruptText(files: string): string; update(v: string): string; updateText: string
+    download: string; migration: string; migrationText(images: number, sounds: number): string; migrate: string; migrateOnly: string
+    skip: string; migrating: string; migrated: string; migrationFailed: string
+  }
+  closing: { title: string; text: string; tray: string; quit: string }
+  time: { seconds(n: number): string; minutes(n: number): string; hours(n: number): string; ago(time: string): string; now: string }
 }
 
-export type Dictionary = typeof en
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+export const en: Dictionary = {
+  loading: 'Opening…',
+  tabs: { room: 'Room', effects: 'Effects', journal: 'Log', settings: 'Settings' },
+  stopAll: 'Stop all',
+  stopAllHint: 'Release every key and pause the room',
+  cancel: 'Cancel',
+  hide: 'Hide',
+  failed: 'That did not work.',
+
+  consent: {
+    title: 'First, the deal',
+    items: [
+      ['Friends get your keyboard', 'Anyone with the link presses keys and moves the mouse on this computer. Only give it to people you know.'],
+      ['Expect flashes and loud sounds', 'If bright light is a problem for you, turn off “White flash” and “Jumpscare” on the Effects tab before opening the room.'],
+      ['Play private matches', 'The app presses keys through Windows and never touches the game’s files or memory. Still, the anti-cheat decides, and nobody can promise for it.'],
+    ],
+    stop: 'Too much fun?',
+    stopText: 'This shortcut releases every key, clears the screen and pauses the room. It works on top of the game.',
+    accept: 'Got it, let’s go',
+  },
+
+  status: {
+    stopped: 'The room is closed',
+    stoppedText: 'Friends can join once you open it.',
+    starting: 'Opening the room',
+    steps: {
+      starting_server: 'Starting the room on this computer.',
+      starting_tunnel: 'Building a tunnel so friends can reach you.',
+      registering_room: 'Getting the room’s address on the website.',
+      reconnecting_tunnel: 'Building a new tunnel.',
+      re_registering_room: 'Putting the room back on the website.',
+    },
+    online: 'The room is open',
+    alone: 'Nobody here yet. Send your friends the link.',
+    guests: n => `${count(n, 'friend', 'friends')} connected.`,
+    paused: 'Paused',
+    pausedText: 'Friends are still in the room, but their buttons do nothing.',
+    reconnecting: 'Connection lost',
+    attempt: n => `Attempt ${n}. The link stays the same.`,
+    error: 'The room did not open',
+    pill: { stopped: 'Closed', starting: 'Opening', online: 'Open', paused: 'Paused', reconnecting: 'Offline', error: 'Error' },
+  },
+  room: {
+    open: 'Open the room',
+    retry: 'Try again',
+    close: 'Close the room',
+    closing: 'Closing…',
+    pause: 'Pause',
+    resume: 'Resume',
+    code: 'Room code',
+    password: 'Password',
+    copy: 'Copy the link',
+    copied: 'Copied',
+    copyNote: 'The link already contains the code and the password. Friends only enter a name.',
+    newPassword: 'New password',
+    newPasswordTitle: 'Change the password?',
+    newPasswordText: 'The old link stops working and everyone in the room is disconnected. You will have to send the new one.',
+    steps: [
+      ['Open the room', 'It takes about ten seconds.'],
+      ['Send the link to friends', 'It opens right on their phones, nothing to install.'],
+      ['Start CS2', 'Your friends will take it from there.'],
+    ],
+  },
+  errors: {
+    cloudflared_missing: ['The file cloudflared.exe is missing.', 'An antivirus probably removed it. Install Chaos Link again.'],
+    invalid_directory_url: ['The website address in the settings is wrong.', '“Delete all data” on the Settings tab fixes this.'],
+    invalid_directory_secret: ['The room key is damaged.', '“Delete all data” on the Settings tab fixes this.'],
+    server_bind_failed: ['Windows did not let the room start on this computer.', 'Check whether an antivirus is in the way and try again.'],
+    tunnel_spawn_failed: ['cloudflared.exe did not start.', 'Check whether your antivirus blocked it.'],
+    update_required: ['This version of Chaos Link is too old.', 'Download the new one. There is no need to remove the old one.'],
+    unknown: ['Something went wrong.', 'Check your internet connection and try again.'],
+  },
+  guests: {
+    title: 'In the room',
+    empty: 'People who follow the link show up here.',
+    idle: 'Nothing pressed yet',
+    last: (effect, ago) => `${effect}, ${ago}`,
+    mute: 'Mute 30 s',
+    block: 'Block',
+    unblock: 'Unblock',
+    blockedFor: time => `Blocked for ${time}`,
+    blocked: 'Blocked',
+    gone: 'Blocked and gone',
+  },
+  feed: 'What is going on',
+
+  groups: { move: 'Movement', weapon: 'Weapon', screen: 'Screen and mouse' },
+  effects: {
+    names: {
+      jump: 'Jump', hold_ctrl: 'Crouch', block_wasd: 'Block WASD', reload: 'Reload', knife: 'Pull out the knife',
+      drop_weapon: 'Drop the weapon', block_lmb: 'Jam left click', grenade_feet: 'Grenade at your feet', mouse_jerk: 'Jerk the aim',
+      flash: 'White flash', screamer: 'Jumpscare',
+    },
+    about: {
+      jump: 'The character jumps, even while you are aiming.',
+      hold_ctrl: 'Ctrl is held down and you stay crouched.',
+      block_wasd: 'No walking. Looking around in fear is allowed.',
+      reload: 'Usually a second before you meet an enemy.',
+      knife: 'Your weapon becomes a knife. Needs CS2 to be running.',
+      drop_weapon: 'It lands at your feet. Pick it up.',
+      block_lmb: 'The left mouse button is held and will not let go.',
+      grenade_feet: 'Takes a grenade, looks down and throws it.',
+      mouse_jerk: 'The mouse yanks your view to the side.',
+      flash: 'The whole screen turns white.',
+      screamer: 'A random picture and sound from your folders.',
+    },
+    off: 'Off',
+    every: time => `Every ${time}`,
+    noBreak: 'No break',
+    wait: time => `${time} left`,
+    active: 'Running now',
+    allowed: 'Friends can press it',
+    cooldown: 'Break between presses',
+    duration: 'How long it lasts',
+    test: 'Try it on yourself',
+    testHint: 'It really happens in 3 seconds. Switch to the game in time.',
+    testing: n => `Happens in ${n}`,
+    testCancel: 'Never mind',
+    scene: 'A drawn first-person view that shows the effect',
+    less: 'Less',
+    more: 'More',
+    images: n => count(n, 'picture', 'pictures'),
+    sounds: n => count(n, 'sound', 'sounds'),
+    imagesNote: 'PNG, JPG, GIF, WebP, BMP',
+    soundsNote: 'WAV, MP3, OGG',
+    noMedia: 'While the picture folder is empty, the screen shows a red exclamation mark.',
+    openFolder: 'Open',
+    chooseFolder: 'Other folder',
+  },
+
+  journal: {
+    title: 'Log',
+    note: 'The last 500 events since the app started.',
+    clear: 'Clear',
+    empty: 'Quiet so far. You will see who pressed what, and when.',
+    you: 'You',
+    test: 'Test',
+    hotkey: 'Shortcut',
+    paused: 'stopped all effects',
+    resumed: 'the room works again',
+    blockedForever: name => `${name}: blocked`,
+    blockedFor: (name, time) => `${name}: muted for ${time}`,
+    unblocked: name => `${name}: unblocked`,
+    sent: 'Running',
+    done: 'Worked',
+    failed: 'Did not work',
+    reasons: {
+      cancelled: 'stopped',
+      noGame: 'CS2 is not running',
+      noFocus: 'could not switch to CS2',
+      elevated: 'the game runs as administrator',
+      timeout: 'took too long',
+      refused: 'Windows refused the key press',
+    },
+  },
+
+  settings: {
+    launch: 'Startup',
+    startWithWindows: 'Start with Windows',
+    startWithWindowsNote: 'No window, just an icon by the clock.',
+    autoStartRoom: 'Open the room right away',
+    autoStartRoomNote: 'Friends can join as soon as the app starts.',
+    closeToTray: 'Stay by the clock when the window closes',
+    closeToTrayNote: 'The room keeps running and the window’s memory goes to the game.',
+    emergency: 'Emergency stop',
+    emergencyNote: 'Works on top of the game and releases every key.',
+    changeHotkey: 'Change',
+    pressHotkey: 'Press the new shortcut',
+    hotkeyRule: 'Use Ctrl, Alt or Shift plus one more key. Esc cancels.',
+    language: 'Language',
+    updates: 'Updates',
+    checkUpdates: 'Check once a day',
+    checkUpdatesNote: 'The app asks GitHub for the latest version number. It never downloads anything by itself.',
+    checkNow: 'Check now',
+    checking: 'Checking…',
+    upToDate: 'You have the latest version.',
+    data: 'Data',
+    diagnostics: 'Report for support',
+    diagnosticsNote: 'An archive with logs. Passwords and the room key are cut out.',
+    save: 'Save',
+    saved: path => `Saved: ${path}`,
+    deleteAll: 'Delete all data',
+    deleteAllNote: 'Settings, the room key, logs and jumpscare files.',
+    delete: 'Delete',
+    deleteTitle: 'Delete all data?',
+    deleteText: 'The room closes, and your settings, room key, logs, and the jumpscare pictures and sounds in the app’s own folders are gone for good. Then Chaos Link quits. To remove the app itself, use Windows Settings.',
+    deleteConfirm: 'Delete forever',
+    version: v => `Chaos Link ${v}`,
+  },
+
+  notices: {
+    elevated: 'CS2 runs as administrator',
+    elevatedOther: 'The active program runs as administrator',
+    elevatedText: 'Windows blocks key presses from normal programs there. Restart Chaos Link with the same rights, or start the game normally.',
+    restart: 'Restart',
+    hotkey: 'The emergency stop does not work',
+    hotkeyText: keys => `Another program already uses ${keys}.`,
+    chooseHotkey: 'Choose another',
+    corrupt: 'A data file was damaged',
+    corruptText: files => `We started fresh. The old file is still there: ${files}`,
+    update: v => `Version ${v} is out`,
+    updateText: 'It installs over this one and keeps your settings.',
+    download: 'Download',
+    migration: 'Found an older Chaos Link',
+    migrationText: (images, sounds) => `We will move the room code, the password and the jumpscare files (pictures: ${images}, sounds: ${sounds}). The old version is removed only after everything is copied.`,
+    migrate: 'Move and remove the old one',
+    migrateOnly: 'Only move',
+    skip: 'Do not move',
+    migrating: 'Moving files…',
+    migrated: 'Everything was moved',
+    migrationFailed: 'Moving failed, the old files are untouched',
+  },
+
+  closing: {
+    title: 'Close the window or the app?',
+    text: 'The app can stay as an icon by the clock, so the room keeps working while you play. We will remember your choice; you can change it in the settings.',
+    tray: 'Stay by the clock',
+    quit: 'Quit the app',
+  },
+
+  time: {
+    seconds: n => `${n} s`,
+    minutes: n => `${n} min`,
+    hours: n => `${n} h`,
+    ago: time => `${time} ago`,
+    now: 'just now',
+  },
+}

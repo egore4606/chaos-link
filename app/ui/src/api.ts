@@ -56,6 +56,7 @@ function createTauriApi(): AppApi {
     dismissLegacyMigration: () => invoke<AppState>('dismiss_legacy_migration'),
     dismissCorruptNotice: () => invoke<AppState>('dismiss_corrupt_notice'),
     dismissTrayNotice: () => invoke<AppState>('dismiss_tray_notice'),
+    chooseCloseBehavior: (toTray: boolean) => invoke<void>('choose_close_behavior', { toTray }),
     clearJournal: () => invoke<AppState>('clear_journal'),
   }
 }

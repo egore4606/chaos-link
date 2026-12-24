@@ -59,6 +59,12 @@ jobs:
           npm run typecheck
           npm run build
 
+      - name: Click through the UI in Chromium
+        working-directory: app/ui
+        run: |
+          npx playwright install --with-deps --only-shell chromium
+          npm test
+
   windows:
     name: Windows (build, test, NSIS installer E2E)
     runs-on: windows-latest

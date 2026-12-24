@@ -363,8 +363,12 @@ export function createMockApi(): AppApi {
             reason: 'EOF while parsing an object',
           },
         ]
-        s.showTrayNotice = true
         state = s
+        break
+      }
+      case 'closing': {
+        state = makeOnlineState(lang)
+        state.showTrayNotice = true
         break
       }
       case 'testing_effect': {
@@ -726,6 +730,13 @@ export function createMockApi(): AppApi {
       state.showTrayNotice = false
       emit()
       return cloneState()
+    },
+
+    async chooseCloseBehavior(toTray) {
+      state.settings.closeToTray = toTray
+      state.settings.trayExplained = true
+      state.showTrayNotice = false
+      emit()
     },
 
     async clearJournal() {

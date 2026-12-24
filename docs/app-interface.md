@@ -6,7 +6,7 @@ This document defines the contract between the Rust / Tauri 2 backend (`app/src-
 
 1. **Single snapshot + event stream**: The backend owns 100% of business logic, timers, room state, cooldowns, validation, persistence, and OS integration. The UI renders exclusively from one typed `AppState` snapshot fetched via `get_app_state` and updated via the `app-state-changed` event.
 2. **Typed client**: All backend calls go through `app/ui/src/api.ts` (`export const api: AppApi`). Never call `invoke(...)` directly from components.
-3. **Browser mock for Linux design work**: When `app/ui` runs in a regular browser (`npm run dev` in `app/ui` on Linux or macOS without Tauri), `api.ts` automatically loads `app/ui/src/mock.ts`. It simulates every command and exposes `api.applyMockScenario(scenario)` with 12 presets covering every UI state (first-start consent, stopped, starting, online with guests, paused, reconnecting, error, elevated game warning, hotkey conflict, legacy Inno migration, update + corrupt file + tray notices, and 3-second test countdown).
+3. **Browser mock for Linux design work**: When `app/ui` runs in a regular browser (`npm run dev` in `app/ui` on Linux or macOS without Tauri), `api.ts` automatically loads `app/ui/src/mock.ts`. It simulates every command and exposes `api.applyMockScenario(scenario)` with 13 presets covering every UI state (first-start consent, stopped, starting, online with guests, paused, reconnecting, error, elevated game warning, hotkey conflict, legacy Inno migration, update + corrupt file notices, the closing question, and the 3-second test countdown).
 4. **Localization**: All user-facing copy lives in two single-file dictionaries:
    - `app/ui/src/i18n/en.ts` (defines the `Dictionary` type)
    - `app/ui/src/i18n/ru.ts` (type-checked against `Dictionary`)
@@ -22,7 +22,9 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:1420`. Because `__TAURI_INTERNALS__` is absent in a normal browser, `api.isMock` is `true` and the mock scenario switcher is available at the top of the page.
+Open `http://localhost:1420`. Because `__TAURI_INTERNALS__` is absent in a normal browser, `api.isMock` is `true` and the mock scenario switcher is available in the bottom left corner (add `?clean` to the address to hide it).
+
+`npm run build && npm test` clicks through the built interface in Chromium and checks that nothing is cut off at 760x560, 1040x740 and 1600x1000 in both languages.
 
 ---
 
@@ -65,7 +67,8 @@ All commands are invoked via `app/ui/src/api.ts`. Argument keys follow Tauri's c
 | `run_legacy_migration` | `{ removeOld: boolean }` | `AppState` | Copies and SHA-256-verifies screamer files from the old Inno Setup install (`%LOCALAPPDATA%\ChaosLink`), imports `DirectorySecret`, room code, guest password, and stored cooldowns into DPAPI/settings, and — only after every verification passes — runs the old Inno uninstaller if `removeOld` is `true`. |
 | `dismiss_legacy_migration` | — | `AppState` | Hides the legacy migration banner and marks migration skipped/done. |
 | `dismiss_corrupt_notice` | — | `AppState` | Clears `corruptFiles` notices from the current session. |
-| `dismiss_tray_notice` | — | `AppState` | Clears the one-time tray explanation banner (`showTrayNotice = false`). |
+| `dismiss_tray_notice` | — | `AppState` | Closes the closing question without an answer; the window stays open and the question comes back next time. |
+| `choose_close_behavior` | `toTray: boolean` | `AppState` | Answer to the closing question. Saves `closeToTray`, then closes the window or quits the app. |
 | `clear_journal` | — | `AppState` | Clears the in-memory event journal (does not touch rotated log files on disk). |
 
 ---
@@ -109,7 +112,7 @@ export interface AppState {
   updateAvailable: UpdateInfo | null  // version, releaseUrl, publishedAt
   legacyMigration: LegacyMigrationInfo | null
   corruptFiles: CorruptFileNotice[]   // quarantined corrupt settings/secrets notices
-  showTrayNotice: boolean             // shown once when close-to-tray first happens
+  showTrayNotice: boolean             // first press of the close button: ask whether to stay in the tray or quit
 }
 ```
 
