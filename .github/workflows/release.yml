@@ -2,7 +2,8 @@ name: Release
 
 on:
   push:
-    tags: ['v*']
+    # Test builds (v1.2.0-beta.1) are built on the owner's Windows machine and uploaded by hand.
+    tags: ['v*', '!v*-*']
 
 permissions:
   contents: read
@@ -45,7 +46,5 @@ jobs:
 
       - name: Publish the GitHub release
         run: |
-          # v1.2.0-beta.1 is a test build: only the beta channel of the app offers it.
-          case "$TAG" in *-*) kind=--prerelease ;; *) kind=--latest ;; esac
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Chaos Link ${TAG#v}" --generate-notes "$kind"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Chaos Link ${TAG#v}" --generate-notes --latest
           gh release upload "$TAG" --clobber dist/ChaosLink-Setup.exe dist/SHA256SUMS.txt

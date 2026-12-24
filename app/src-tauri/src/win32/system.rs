@@ -392,6 +392,25 @@ pub fn launch_elevated_self() -> Result<(), String> {
     Ok(())
 }
 
+/// Starts the downloaded installer: it shows only its progress (`/P`), replaces the files
+/// (`/UPDATE`) and starts the app again (`/R`), which then gets `app_arg`. The end-to-end test
+/// in `scripts/e2e-windows.ps1` uses the same switches.
+pub fn launch_installer(path: &Path, app_arg: Option<&str>) -> Result<(), String> {
+    let mut command = Command::new(path);
+    command.args(["/P", "/UPDATE", "/R"]);
+    if let Some(arg) = app_arg {
+        command.args(["/ARGS", arg]);
+    }
+    // Our own folder must not be the working directory of the program that replaces it.
+    if let Some(dir) = path.parent() {
+        command.current_dir(dir);
+    }
+    command
+        .spawn()
+        .map(drop)
+        .map_err(|e| format!("Cannot start the installer: {e}"))
+}
+
 /// Waits up to `timeout_ms` for a previous instance PID to exit (used by `--wait-pid`).
 pub fn wait_for_pid_exit(pid: u32, timeout_ms: u32) {
     // SAFETY: Opens the target PID strictly for `PROCESS_SYNCHRONIZE` wait.

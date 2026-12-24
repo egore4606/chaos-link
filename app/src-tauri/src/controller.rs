@@ -9,14 +9,18 @@ use chaos_link_core::migration::{
 use chaos_link_core::models::{
     AppSecrets, AppSettings, AppState, CorruptFileNotice, EffectConfigPatch, EffectId,
     ElevatedStatus, HotkeyStatus, InvitationInfo, JournalEntry, LegacyMigrationInfo,
-    MigrationStatus, PendingTestInfo, RoomStatus, ScreamerFoldersInfo, SettingsPatch, UpdateInfo,
+    MigrationStatus, PendingTestInfo, RoomStatus, ScreamerFoldersInfo, SettingsPatch,
+    UpdateFailure, UpdateProgress,
 };
 use chaos_link_core::room::{now_unix_ms, AdminCommand, HostWarning, RoomCoordinator};
 use chaos_link_core::storage::{
     delete_user_data, generate_admin_password, generate_guest_password, load_or_initialize,
     save_secrets, save_settings, SecretProtector, StoragePaths,
 };
-use chaos_link_core::updates::{check_latest_release, should_auto_check, ALLOWED_RELEASE_PREFIX};
+use chaos_link_core::updates::{
+    check_latest_release, clear_downloads, download_installer, should_auto_check, DownloadError,
+    UpdateOffer, ALLOWED_RELEASE_PREFIX,
+};
 use chaos_link_core::{APP_VERSION, CONSENT_VERSION, TEST_COUNTDOWN_MS};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,14 +34,16 @@ use uuid::Uuid;
 
 use crate::platform::{
     detect_elevated_foreground, detect_exclusive_fullscreen, detect_os_language,
-    find_legacy_inno_install, launch_elevated_self, open_path_in_shell, platform_protector,
-    resolve_storage_paths, run_legacy_uninstaller, set_autostart, HookService,
+    find_legacy_inno_install, launch_elevated_self, launch_installer, open_path_in_shell,
+    platform_protector, resolve_storage_paths, run_legacy_uninstaller, set_autostart, HookService,
     PlatformInputBackend,
 };
 use crate::screamers::install_starter_screamers;
 use crate::tray::{refresh_tray_menu, MAIN_WINDOW_LABEL};
 use crate::tunnel::{spawn_room_supervisor, LiveRoomSnapshot, RoomLaunchConfig, RoomSupervisor};
 
+/// Given to the new version when a room was open at the moment of the update.
+pub const RESUME_ROOM_ARG: &str = "--resume-room";
 pub const EVENT_APP_STATE_CHANGED: &str = "app-state-changed";
 
 /// Everything that must never appear in a log.
@@ -56,7 +62,8 @@ struct MutableAppData {
     elevated: ElevatedStatus,
     exclusive_fullscreen: bool,
     hotkey: HotkeyStatus,
-    update_available: Option<UpdateInfo>,
+    update_available: Option<UpdateOffer>,
+    update_progress: Option<UpdateProgress>,
     legacy_inspection: Option<LegacyInstallInspection>,
     legacy_migration: Option<LegacyMigrationInfo>,
     pending_test: Option<PendingTestInfo>,
@@ -221,6 +228,7 @@ impl AppController {
                 exclusive_fullscreen: false,
                 hotkey: hotkey_status,
                 update_available: None,
+                update_progress: None,
                 legacy_inspection,
                 legacy_migration,
                 pending_test: None,
@@ -329,7 +337,8 @@ impl AppController {
             elevated: d.elevated.clone(),
             exclusive_fullscreen: d.exclusive_fullscreen,
             hotkey: d.hotkey.clone(),
-            update_available: d.update_available.clone(),
+            update_available: d.update_available.as_ref().map(|offer| offer.info.clone()),
+            update_progress: d.update_progress.clone(),
             legacy_migration: d.legacy_migration.clone(),
             corrupt_files: d.corrupt_files.clone(),
             show_tray_notice: d.show_tray_notice,
@@ -388,7 +397,8 @@ impl AppController {
         // 2. Auto-start room if configured and consent is already accepted.
         let should_autostart = {
             let d = self.lock_data();
-            d.settings.consent_accepted && d.settings.auto_start_room
+            d.settings.consent_accepted
+                && (d.settings.auto_start_room || std::env::args().any(|a| a == RESUME_ROOM_ARG))
         };
         if should_autostart {
             let ctrl_start = Arc::clone(self);
@@ -401,6 +411,10 @@ impl AppController {
         let ctrl_upd = Arc::clone(self);
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_secs(3)).await;
+            // The installer that has just updated the app is finished by now.
+            if ctrl_upd.lock_data().update_progress.is_none() {
+                clear_downloads(&ctrl_upd.paths.updates_dir());
+            }
             let _ = ctrl_upd.check_for_updates(false).await;
         });
     }
@@ -1084,9 +1098,12 @@ impl AppController {
             let mut d = self.lock_data();
             // The answer is worthless if the channel was changed while it was on its way.
             if d.settings.update_channel == channel {
-                if let Ok(info) = fetched {
+                if let Ok(offer) = fetched {
                     d.settings.last_update_check_at = Some(now);
-                    d.update_available = info;
+                    d.update_available = offer;
+                    if matches!(d.update_progress, Some(UpdateProgress::Failed { .. })) {
+                        d.update_progress = None;
+                    }
                 }
             }
             d.settings.clone()
@@ -1105,12 +1122,86 @@ impl AppController {
             .lock_data()
             .update_available
             .as_ref()
-            .map(|u| u.release_url.clone())
+            .map(|offer| offer.info.release_url.clone())
             .ok_or_else(|| "No update notice is currently available".to_string())?;
         if !url.starts_with(ALLOWED_RELEASE_PREFIX) {
             return Err("Blocked unexpected release URL".to_string());
         }
         open_path_in_shell(&url)
+    }
+
+    /// Downloads the offered version, checks it, and hands over to its installer, which starts
+    /// the app again. What goes wrong is shown through [`UpdateProgress::Failed`].
+    pub async fn install_update(&self) -> Result<AppState, String> {
+        let offer = {
+            let mut d = self.lock_data();
+            if matches!(
+                d.update_progress,
+                Some(UpdateProgress::Downloading { .. } | UpdateProgress::Installing)
+            ) {
+                drop(d);
+                return Ok(self.snapshot());
+            }
+            let Some(offer) = d.update_available.clone() else {
+                drop(d);
+                return Err("No update is currently available".to_string());
+            };
+            d.update_progress = Some(UpdateProgress::Downloading { percent: 0 });
+            offer
+        };
+        let Some(installer) = offer.installer.as_ref() else {
+            self.set_update_progress(None);
+            self.open_update_page()?;
+            return Ok(self.snapshot());
+        };
+        self.emit_state();
+        self.log_update("INFO", &format!("Downloading {}", offer.info.version));
+
+        let downloaded = download_installer(installer, &self.paths.updates_dir(), |percent| {
+            self.set_update_progress(Some(UpdateProgress::Downloading { percent }));
+        })
+        .await;
+        let path = match downloaded {
+            Ok(path) => path,
+            Err(error) => {
+                let reason = match error {
+                    DownloadError::Network(_) => UpdateFailure::Network,
+                    DownloadError::Damaged(_) => UpdateFailure::Damaged,
+                    DownloadError::Disk(_) => UpdateFailure::Disk,
+                };
+                return Ok(self.fail_update(reason, &error.to_string()));
+            }
+        };
+        // The other channel may have been chosen meanwhile, or the program is being closed.
+        if self.is_quitting() || self.lock_data().update_available.as_ref() != Some(&offer) {
+            self.set_update_progress(None);
+            return Ok(self.snapshot());
+        }
+
+        self.set_update_progress(Some(UpdateProgress::Installing));
+        // A room in trouble counts too: the website may have refused it for being too old.
+        let room_is_open = !matches!(self.lock_live().status, RoomStatus::Stopped);
+        if let Err(error) = launch_installer(&path, room_is_open.then_some(RESUME_ROOM_ARG)) {
+            return Ok(self.fail_update(UpdateFailure::Blocked, &error));
+        }
+        self.log_update("INFO", "Installer started, closing");
+        self.graceful_shutdown().await;
+        Ok(self.snapshot())
+    }
+
+    fn set_update_progress(&self, progress: Option<UpdateProgress>) {
+        self.lock_data().update_progress = progress;
+        self.emit_state();
+    }
+
+    fn fail_update(&self, reason: UpdateFailure, details: &str) -> AppState {
+        self.log_update("ERROR", details);
+        self.set_update_progress(Some(UpdateProgress::Failed { reason }));
+        self.snapshot()
+    }
+
+    fn log_update(&self, level: &str, text: &str) {
+        self.logger.log_line(level, "update", text);
     }
 
     pub async fn run_legacy_migration(&self, remove_old: bool) -> Result<AppState, String> {

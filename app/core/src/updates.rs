@@ -2,6 +2,10 @@ use reqwest::header::{ACCEPT, USER_AGENT};
 use reqwest::redirect::Policy;
 use semver::Version;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use thiserror::Error;
 
@@ -14,6 +18,12 @@ pub const GITHUB_LATEST_RELEASE_URL: &str =
 pub const GITHUB_RELEASES_URL: &str =
     "https://api.github.com/repos/egore4606/chaos-link/releases?per_page=30";
 pub const ALLOWED_RELEASE_PREFIX: &str = "https://github.com/egore4606/chaos-link/";
+/// The only place installers are downloaded from.
+pub const ALLOWED_DOWNLOAD_PREFIX: &str =
+    "https://github.com/egore4606/chaos-link/releases/download/";
+pub const INSTALLER_NAME: &str = "ChaosLink-Setup.exe";
+/// Ten times the usual size. Anything bigger is not our installer.
+const MAX_INSTALLER_BYTES: u64 = 250 * 1024 * 1024;
 pub const UPDATE_CHECK_INTERVAL_MS: i64 = 24 * 60 * 60 * 1000;
 /// Test builds follow each other quickly.
 pub const BETA_CHECK_INTERVAL_MS: i64 = 60 * 60 * 1000;
@@ -26,6 +36,41 @@ pub enum UpdateError {
     InvalidResponse(String),
 }
 
+/// Why an installer could not be fetched.
+#[derive(Debug, Error)]
+pub enum DownloadError {
+    #[error("network error: {0}")]
+    Network(String),
+    #[error("the file is damaged: {0}")]
+    Damaged(String),
+    #[error("cannot write the file: {0}")]
+    Disk(#[from] std::io::Error),
+}
+
+/// The installer of a release, with the size and checksum GitHub states for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Installer {
+    pub url: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+/// What is offered to the user and the file behind it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateOffer {
+    pub info: UpdateInfo,
+    pub installer: Option<Installer>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GithubAsset {
+    name: String,
+    browser_download_url: String,
+    size: u64,
+    #[serde(default)]
+    digest: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 struct GithubRelease {
     tag_name: String,
@@ -35,6 +80,27 @@ struct GithubRelease {
     draft: bool,
     #[serde(default)]
     prerelease: bool,
+    #[serde(default)]
+    assets: Vec<GithubAsset>,
+}
+
+impl GithubRelease {
+    /// An installer without a checksum, or from another place, can only be fetched by hand.
+    fn installer(&self) -> Option<Installer> {
+        let asset = self.assets.iter().find(|a| a.name == INSTALLER_NAME)?;
+        let sha256 = asset.digest.as_deref()?.strip_prefix("sha256:")?;
+        let valid = asset
+            .browser_download_url
+            .starts_with(ALLOWED_DOWNLOAD_PREFIX)
+            && (1..=MAX_INSTALLER_BYTES).contains(&asset.size)
+            && sha256.len() == 64
+            && sha256.bytes().all(|b| b.is_ascii_hexdigit());
+        valid.then(|| Installer {
+            url: asset.browser_download_url.clone(),
+            size: asset.size,
+            sha256: sha256.to_ascii_lowercase(),
+        })
+    }
 }
 
 /// Returns true only when automatic checks are enabled and enough time has passed since the
@@ -68,7 +134,7 @@ pub fn choose_update(
     body: &str,
     current_version: &str,
     channel: UpdateChannel,
-) -> Result<Option<UpdateInfo>, UpdateError> {
+) -> Result<Option<UpdateOffer>, UpdateError> {
     let invalid = |e: serde_json::Error| UpdateError::InvalidResponse(e.to_string());
     let releases: Vec<GithubRelease> = match channel {
         UpdateChannel::Stable => vec![serde_json::from_str(body).map_err(invalid)?],
@@ -101,20 +167,28 @@ pub fn choose_update(
     // Who leaves the beta gets the way back to the normal version, although it is older.
     let back_to_stable =
         channel == UpdateChannel::Stable && !current.pre.is_empty() && version < current;
-    Ok((version > current || back_to_stable).then(|| UpdateInfo {
-        beta: !version.pre.is_empty(),
-        version: version.to_string(),
-        release_url: release.html_url,
-        published_at: release.published_at,
-        back_to_stable,
+    if version <= current && !back_to_stable {
+        return Ok(None);
+    }
+    let installer = release.installer();
+    Ok(Some(UpdateOffer {
+        info: UpdateInfo {
+            beta: !version.pre.is_empty(),
+            version: version.to_string(),
+            release_url: release.html_url,
+            published_at: release.published_at,
+            back_to_stable,
+            can_install: installer.is_some(),
+        },
+        installer,
     }))
 }
 
-/// Asks GitHub API for the latest release. Never downloads any binary.
+/// Asks GitHub API for the latest release. Downloads nothing.
 pub async fn check_latest_release(
     current_version: &str,
     channel: UpdateChannel,
-) -> Result<Option<UpdateInfo>, UpdateError> {
+) -> Result<Option<UpdateOffer>, UpdateError> {
     let url = match channel {
         UpdateChannel::Stable => GITHUB_LATEST_RELEASE_URL,
         UpdateChannel::Beta => GITHUB_RELEASES_URL,
@@ -147,4 +221,85 @@ pub async fn check_latest_release(
         .await
         .map_err(|e| UpdateError::Network(e.to_string()))?;
     choose_update(&body, current_version, channel)
+}
+
+/// Downloads the installer into `dir`, which is emptied first, and returns its path. The file
+/// gets its final name only after size and checksum were right. `on_percent` hears about every
+/// new percent.
+pub async fn download_installer(
+    installer: &Installer,
+    dir: &Path,
+    on_percent: impl FnMut(u8),
+) -> Result<PathBuf, DownloadError> {
+    if !installer.url.starts_with(ALLOWED_DOWNLOAD_PREFIX) {
+        return Err(DownloadError::Damaged("unexpected address".to_string()));
+    }
+    // GitHub hands the download over to its file servers, always with HTTPS.
+    let client = reqwest::Client::builder()
+        .redirect(Policy::limited(5))
+        .https_only(true)
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| DownloadError::Network(e.to_string()))?;
+    fetch_installer(&client, installer, dir, on_percent).await
+}
+
+/// The part of [`download_installer`] that does not care where the file comes from.
+pub async fn fetch_installer(
+    client: &reqwest::Client,
+    installer: &Installer,
+    dir: &Path,
+    mut on_percent: impl FnMut(u8),
+) -> Result<PathBuf, DownloadError> {
+    let network = |e: reqwest::Error| DownloadError::Network(e.to_string());
+    clear_downloads(dir);
+    fs::create_dir_all(dir)?;
+    let partial = dir.join("download.part");
+    let mut response = client
+        .get(&installer.url)
+        .header(USER_AGENT, format!("ChaosLink/{APP_VERSION}"))
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(network)?;
+
+    let mut file = fs::File::create(&partial)?;
+    let mut hasher = Sha256::new();
+    let mut received = 0_u64;
+    let mut percent = 0_u8;
+    while let Some(chunk) = response.chunk().await.map_err(network)? {
+        received += chunk.len() as u64;
+        if received > installer.size {
+            return Err(DownloadError::Damaged("longer than announced".to_string()));
+        }
+        file.write_all(&chunk)?;
+        hasher.update(&chunk);
+        let now = (received * 100 / installer.size) as u8;
+        if now != percent {
+            percent = now;
+            on_percent(percent);
+        }
+    }
+    file.sync_all()?;
+    drop(file);
+    if received != installer.size {
+        return Err(DownloadError::Network("the download broke off".to_string()));
+    }
+    let sha256: String = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if sha256 != installer.sha256 {
+        return Err(DownloadError::Damaged("wrong checksum".to_string()));
+    }
+    let path = dir.join(INSTALLER_NAME);
+    fs::rename(&partial, &path)?;
+    Ok(path)
+}
+
+/// Removes installers of earlier updates. One that is still running stays until next time.
+pub fn clear_downloads(dir: &Path) {
+    let _ = fs::remove_dir_all(dir);
 }

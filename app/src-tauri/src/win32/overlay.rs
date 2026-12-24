@@ -48,14 +48,25 @@ const AD_PICTURES: [&[u8]; 2] = [
 const AD_VOICE: &[u8] = include_bytes!("../../media/ad.ogg");
 const AD_BLINK_MS: u32 = 700;
 
-/// Single steps on concrete, public domain.
-const FOOTSTEPS: [&[u8]; 6] = [
-    include_bytes!("../../media/step-1.ogg"),
-    include_bytes!("../../media/step-2.ogg"),
-    include_bytes!("../../media/step-3.ogg"),
-    include_bytes!("../../media/step-4.ogg"),
-    include_bytes!("../../media/step-5.ogg"),
-    include_bytes!("../../media/step-6.ogg"),
+/// Single steps on concrete from Counter-Strike 2, see `THIRD_PARTY_NOTICES.md`.
+const FOOTSTEPS: [&[u8]; 17] = [
+    include_bytes!("../../media/cs2-step-01.ogg"),
+    include_bytes!("../../media/cs2-step-02.ogg"),
+    include_bytes!("../../media/cs2-step-03.ogg"),
+    include_bytes!("../../media/cs2-step-04.ogg"),
+    include_bytes!("../../media/cs2-step-05.ogg"),
+    include_bytes!("../../media/cs2-step-06.ogg"),
+    include_bytes!("../../media/cs2-step-07.ogg"),
+    include_bytes!("../../media/cs2-step-08.ogg"),
+    include_bytes!("../../media/cs2-step-09.ogg"),
+    include_bytes!("../../media/cs2-step-10.ogg"),
+    include_bytes!("../../media/cs2-step-11.ogg"),
+    include_bytes!("../../media/cs2-step-12.ogg"),
+    include_bytes!("../../media/cs2-step-13.ogg"),
+    include_bytes!("../../media/cs2-step-14.ogg"),
+    include_bytes!("../../media/cs2-step-15.ogg"),
+    include_bytes!("../../media/cs2-step-16.ogg"),
+    include_bytes!("../../media/cs2-step-17.ogg"),
 ];
 /// Longer than the longest setting; the effect stops the sound itself.
 const FOOTSTEPS_SECONDS: f32 = 21.0;

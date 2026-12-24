@@ -1,4 +1,4 @@
-import type { EffectId, RoomStep, UpdateChannel } from '../types'
+import type { EffectId, RoomStep, UpdateChannel, UpdateFailure } from '../types'
 
 type Pair = readonly [title: string, text: string]
 
@@ -52,7 +52,7 @@ export interface Dictionary {
   }
   notices: {
     elevated: string; elevatedOther: string; elevatedText: string; fullscreen: string; fullscreenText: string; restart: string; hotkey: string; hotkeyText(keys: string): string
-    chooseHotkey: string; corrupt: string; corruptText(files: string): string; update(v: string): string; updateText: string
+    chooseHotkey: string; corrupt: string; corruptText(files: string): string; update(v: string): string; updateText: string; updateInstall: string; downloading(percent: number): string; downloadingText: string; installing: string; installingText: string; updateFailed: string; updateFailures: Record<UpdateFailure, string>; byHand: string
     updateBeta(v: string): string; updateBetaText: string; backToStable(v: string): string; backToStableText: string
     download: string; migration: string; migrationText(images: number, sounds: number): string; migrate: string; migrateOnly: string
     skip: string; migrating: string; migrated: string; migrationFailed: string
@@ -138,7 +138,7 @@ export const en: Dictionary = {
     invalid_directory_secret: ['The room key is damaged.', '“Delete all data” on the Settings tab fixes this.'],
     server_bind_failed: ['Windows did not let the room start on this computer.', 'Check whether an antivirus is in the way and try again.'],
     tunnel_spawn_failed: ['cloudflared.exe did not start.', 'Check whether your antivirus blocked it.'],
-    update_required: ['This version of Chaos Link is too old.', 'Download the new one. There is no need to remove the old one.'],
+    update_required: ['This version of Chaos Link is too old.', 'Update it. There is no need to remove the old one.'],
     unknown: ['Something went wrong.', 'Check your internet connection and try again.'],
   },
   guests: {
@@ -253,7 +253,7 @@ export const en: Dictionary = {
     language: 'Language',
     updates: 'Updates',
     checkUpdates: 'Check once a day',
-    checkUpdatesNote: 'The app asks GitHub for the latest version number. It never downloads anything by itself.',
+    checkUpdatesNote: 'The app asks GitHub for the latest version number. A new version is downloaded only after you press Update.',
     channel: 'Which versions to offer',
     channelNote: { stable: 'Tested versions for everybody.', beta: 'New features before others get them. Betas may have faults.' },
     stable: 'Stable',
@@ -289,11 +289,24 @@ export const en: Dictionary = {
     corrupt: 'A data file was damaged',
     corruptText: files => `We started fresh. The old file is still there: ${files}`,
     update: v => `Version ${v} is out`,
-    updateText: 'It installs over this one and keeps your settings.',
+    updateText: 'Chaos Link downloads it, closes for a moment and opens again. Your settings stay, and an open room comes back.',
+    updateInstall: 'Update',
+    downloading: percent => `Downloading, ${percent}%`,
+    downloadingText: 'You can keep playing. After the download Chaos Link closes for a moment and opens again.',
+    installing: 'Installing',
+    installingText: 'Chaos Link closes now and opens again by itself.',
+    updateFailed: 'The update did not work',
+    updateFailures: {
+      network: 'The download broke off. Check your internet connection and try again.',
+      damaged: 'The file arrived damaged, so it was not started. Try again.',
+      disk: 'The file could not be saved. Is there enough space on the disk?',
+      blocked: 'Windows or your antivirus did not let the installer start. Try again or download it by hand.',
+    },
+    byHand: 'Download by hand',
     updateBeta: v => `Beta ${v} is ready`,
-    updateBetaText: 'A test version: it has new features and may have faults. It installs over this one and keeps your settings. ChaosLink-Setup.exe is at the bottom of the page, under Assets.',
+    updateBetaText: 'A test version: it has new features and may have faults. Chaos Link downloads it, closes for a moment and opens again. Your settings stay.',
     backToStable: v => `The stable version is ${v}`,
-    backToStableText: 'You have a beta. Install the stable version over it to go back. Your settings stay.',
+    backToStableText: 'You have a beta. You can go back to the stable version, Chaos Link installs it for you. Your settings stay.',
     download: 'Download',
     migration: 'Found an older Chaos Link',
     migrationText: (images, sounds) => `We will move the room code, the password and the jumpscare files (pictures: ${images}, sounds: ${sounds}). The old version is removed only after everything is copied.`,

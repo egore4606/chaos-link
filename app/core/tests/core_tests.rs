@@ -30,7 +30,9 @@ use chaos_link_core::storage::{
     generate_room_code, load_or_initialize, load_secrets, save_settings, PlainSecretProtector,
     StoragePaths,
 };
-use chaos_link_core::updates::{choose_update, should_auto_check};
+use chaos_link_core::updates::{
+    choose_update, download_installer, fetch_installer, should_auto_check, DownloadError, Installer,
+};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -1355,8 +1357,10 @@ fn update_checker_and_hotkey_parser() {
     });
     let info = choose_update(&newer.to_string(), "1.0.0", UpdateChannel::Stable)
         .unwrap()
-        .unwrap();
+        .unwrap()
+        .info;
     assert_eq!(info.version, "1.2.0");
+    assert!(!info.can_install);
 
     let same = json!({
         "tag_name": "v1.0.0",
@@ -1396,7 +1400,11 @@ fn update_checker_and_hotkey_parser() {
         { "tag_name": "v9.0.0", "html_url": "https://github.com/egore4606/chaos-link/x", "draft": true }
     ])
     .to_string();
-    let offer = |body: &str, current: &str, channel| choose_update(body, current, channel).unwrap();
+    let offer = |body: &str, current: &str, channel| {
+        choose_update(body, current, channel)
+            .unwrap()
+            .map(|offer| offer.info)
+    };
     let beta = offer(&list, "1.0.2", UpdateChannel::Beta).unwrap();
     assert_eq!(beta.version, "1.1.0-beta.10");
     assert!(beta.beta && !beta.back_to_stable);
@@ -1423,6 +1431,106 @@ fn update_checker_and_hotkey_parser() {
         HotkeyError::MissingModifier
     );
     assert_eq!(parse_hotkey("").unwrap_err(), HotkeyError::Empty);
+}
+
+#[test]
+fn only_our_own_checked_installer_can_be_installed() {
+    let ours = "https://github.com/egore4606/chaos-link/releases/download/v1.2.0/";
+    let digest = format!("sha256:{}", "Ab".repeat(32));
+    let installer = |name: &str, url: String, size: u64, digest: Option<&str>| {
+        let release = json!({
+            "tag_name": "v1.2.0",
+            "html_url": "https://github.com/egore4606/chaos-link/releases/tag/v1.2.0",
+            "assets": [
+                { "name": "SHA256SUMS.txt", "browser_download_url": format!("{ours}SHA256SUMS.txt"), "size": 90 },
+                { "name": name, "browser_download_url": url, "size": size, "digest": digest }
+            ]
+        });
+        let offer = choose_update(&release.to_string(), "1.0.0", UpdateChannel::Stable)
+            .unwrap()
+            .unwrap();
+        assert_eq!(offer.info.can_install, offer.installer.is_some());
+        offer.installer
+    };
+    let name = "ChaosLink-Setup.exe";
+    let good = installer(name, format!("{ours}{name}"), 20_000_000, Some(&digest)).unwrap();
+    assert_eq!((good.size, good.sha256), (20_000_000, "ab".repeat(32)));
+
+    let foreign = format!("https://evil.example/{name}");
+    assert!(installer(name, foreign, 20_000_000, Some(&digest)).is_none());
+    assert!(installer("Other.exe", format!("{ours}Other.exe"), 1, Some(&digest)).is_none());
+    assert!(installer(name, format!("{ours}{name}"), 20_000_000, None).is_none());
+    assert!(installer(name, format!("{ours}{name}"), 20_000_000, Some("sha256:12")).is_none());
+    assert!(installer(name, format!("{ours}{name}"), 0, Some(&digest)).is_none());
+    assert!(installer(name, format!("{ours}{name}"), u64::MAX, Some(&digest)).is_none());
+}
+
+#[tokio::test]
+async fn installer_is_kept_only_when_size_and_checksum_are_right() {
+    use sha2::{Digest, Sha256};
+
+    let content: Vec<u8> = (0..300_000_u32).map(|i| (i % 251) as u8).collect();
+    let sha256: String = Sha256::digest(&content)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let served = content.clone();
+    let app = axum::Router::new().route(
+        "/setup.exe",
+        axum::routing::get(move || std::future::ready(served.clone())),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("updates");
+    let client = reqwest::Client::new();
+    let good = Installer {
+        url: format!("http://{address}/setup.exe"),
+        size: content.len() as u64,
+        sha256,
+    };
+    let files = || std::fs::read_dir(&dir).unwrap().count();
+
+    let mut percents = Vec::new();
+    let path = fetch_installer(&client, &good, &dir, |p| percents.push(p))
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), content);
+    assert_eq!(files(), 1);
+    assert_eq!(percents.last(), Some(&100));
+    assert!(percents.windows(2).all(|pair| pair[0] < pair[1]));
+
+    let wrong = |size: u64, sha256: &str, page: &str| Installer {
+        url: format!("http://{address}/{page}"),
+        size,
+        sha256: sha256.to_string(),
+    };
+    for (installer, damaged) in [
+        (wrong(good.size, &"0".repeat(64), "setup.exe"), true),
+        (wrong(good.size - 1, &good.sha256, "setup.exe"), true),
+        (wrong(good.size + 1, &good.sha256, "setup.exe"), false),
+        (wrong(good.size, &good.sha256, "missing.exe"), false),
+    ] {
+        let error = fetch_installer(&client, &installer, &dir, |_| {})
+            .await
+            .unwrap_err();
+        assert_eq!(
+            matches!(error, DownloadError::Damaged(_)),
+            damaged,
+            "{error}"
+        );
+        assert!(
+            !path.exists(),
+            "a bad download must never look like an installer"
+        );
+    }
+    // The real entry point does not even ask a foreign address.
+    assert!(matches!(
+        download_installer(&good, &dir, |_| {}).await,
+        Err(DownloadError::Damaged(_))
+    ));
 }
 
 // ---------------------------------------------------------------------------

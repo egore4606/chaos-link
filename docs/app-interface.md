@@ -64,8 +64,9 @@ All commands are invoked via `app/ui/src/api.ts`. Argument keys follow Tauri's c
 | `export_diagnostics` | — | `string \| null` | Opens a native Save dialog and writes a `.zip` containing `diagnostics.json`, `settings-sanitized.json`, and rotated `logs/*.log` with all secrets/passwords redacted. Returns saved path or `null` if cancelled. |
 | `delete_all_data` | — | `void` | Stops room (withdrawing from website), removes HKCU autostart, deletes `%APPDATA%\ChaosLink` and `%LOCALAPPDATA%\ChaosLink-data`, and exits cleanly. |
 | `restart_as_administrator` | — | `void` | Launches an elevated copy via UAC (`runas` with `--wait-pid`), then withdraws the room and exits the current instance cleanly. If UAC is cancelled, returns an error and leaves the current instance running. |
-| `check_for_updates` | `{ force: boolean }` | `AppState` | Asks the GitHub Releases API for a newer version: `releases/latest` on the stable channel, the list with prereleases on the beta channel. When `force` is `false`, runs only if `settings.checkUpdates` is `true` and at most once per 24 hours (beta: once per hour); when `true`, a failed request is an error. A host who leaves the beta is offered the stable version even if it is older (`updateAvailable.backToStable`). Never downloads binaries. |
+| `check_for_updates` | `{ force: boolean }` | `AppState` | Asks the GitHub Releases API for a newer version: `releases/latest` on the stable channel, the list with prereleases on the beta channel. When `force` is `false`, runs only if `settings.checkUpdates` is `true` and at most once per 24 hours (beta: once per hour); when `true`, a failed request is an error. A host who leaves the beta is offered the stable version even if it is older (`updateAvailable.backToStable`). Downloads nothing. |
 | `open_update_page` | — | `void` | Opens `updateAvailable.releaseUrl` (validated `https://github.com/egore4606/chaos-link/...`) in the default browser. |
+| `install_update` | — | `AppState` | Downloads `ChaosLink-Setup.exe` of the offered release into `%LOCALAPPDATA%\ChaosLink-data\updates`, checks its size and the SHA-256 that GitHub states for it, starts it and closes the app. Reports through `updateProgress`. Opens the release page when `updateAvailable.canInstall` is `false`. |
 | `run_legacy_migration` | `{ removeOld: boolean }` | `AppState` | Copies and SHA-256-verifies screamer files from the old Inno Setup install (`%LOCALAPPDATA%\ChaosLink`), imports `DirectorySecret`, room code, guest password, and stored cooldowns into DPAPI/settings, and — only after every verification passes — runs the old Inno uninstaller if `removeOld` is `true`. |
 | `dismiss_legacy_migration` | — | `AppState` | Hides the legacy migration banner and marks migration skipped/done. |
 | `dismiss_corrupt_notice` | — | `AppState` | Clears `corruptFiles` notices from the current session. |
@@ -111,7 +112,8 @@ export interface AppState {
   screamerFolders: ScreamerFoldersInfo // imagesDir, soundsDir, imageCount, soundCount
   elevated: ElevatedStatus            // appIsElevated, foregroundIsElevated, foregroundProcess, exclusiveFullscreen
   hotkey: HotkeyStatus                // shortcut, registered, conflict, error
-  updateAvailable: UpdateInfo | null  // version, releaseUrl, publishedAt, beta, backToStable
+  updateAvailable: UpdateInfo | null  // version, releaseUrl, publishedAt, beta, backToStable, canInstall
+  updateProgress: UpdateProgress | null  // { kind: 'downloading', percent } | { kind: 'installing' } | { kind: 'failed', reason }
   legacyMigration: LegacyMigrationInfo | null
   corruptFiles: CorruptFileNotice[]   // quarantined corrupt settings/secrets notices
   showTrayNotice: boolean             // first press of the close button: ask whether to stay in the tray or quit
@@ -148,6 +150,10 @@ The `message` effect needs `{ type: 'trigger', effectId: 'message', text }`. The
 
 Windows shows no window above a game in exclusive fullscreen. For full-screen pictures the app minimizes the game, shows the picture and restores the game (`win32/fullscreen.rs`). The cockroach and the keyhole make no sense without the game behind them, so they fail with an explanation. In borderless mode nothing is minimized.
 
+## Updating from inside the app
+
+Nothing is downloaded before the host presses the button. Only `https://github.com/egore4606/chaos-link/releases/download/` is accepted, only with HTTPS, and a file with a wrong size or checksum is never started. The checksum comes from GitHub as well: it proves that the file arrived whole, not who built it. The installer runs with `/P /UPDATE /R`, so it only shows its progress and starts the app again. If a room was open, the new version gets `--resume-room` and opens it under the same code. The next start removes the used installer.
+
 ## Stable and beta releases
 
-A tag like `v1.1.0` becomes a normal release, a tag like `v1.1.0-beta.1` a GitHub prerelease. The version in `app/` must match the tag. Installed copies on the stable channel never see prereleases. Settings written by a newer test build stay readable: unknown fields and effects are skipped.
+A tag like `v1.1.0` becomes a normal release, a tag like `v1.1.0-beta.1` a GitHub prerelease. The version in `app/` must match the tag. Test builds are built on the owner's Windows machine and uploaded with `gh release create --prerelease`, so a tag with `-` does not start the release workflow. Installed copies on the stable channel never see prereleases. Settings written by a newer test build stay readable: unknown fields and effects are skipped.

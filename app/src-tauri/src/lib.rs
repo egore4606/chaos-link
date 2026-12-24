@@ -94,6 +94,7 @@ pub fn run() {
             commands::restart_as_administrator,
             commands::check_for_updates,
             commands::open_update_page,
+            commands::install_update,
             commands::run_legacy_migration,
             commands::dismiss_legacy_migration,
             commands::dismiss_corrupt_notice,

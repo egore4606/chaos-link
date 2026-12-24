@@ -40,6 +40,10 @@ pub fn launch_elevated_self() -> Result<(), String> {
     Err("Elevation restart is only supported on Windows".to_string())
 }
 
+pub fn launch_installer(_path: &std::path::Path, _app_arg: Option<&str>) -> Result<(), String> {
+    Err("Updates are only supported on Windows".to_string())
+}
+
 pub fn wait_for_pid_exit(_pid: u32, _timeout_ms: u32) {}
 pub fn set_autostart(_enabled: bool) -> Result<(), String> {
     Ok(())

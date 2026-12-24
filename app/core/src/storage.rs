@@ -78,6 +78,11 @@ impl StoragePaths {
         self.data_dir.join("webview")
     }
 
+    /// Installers the app has downloaded to update itself.
+    pub fn updates_dir(&self) -> PathBuf {
+        self.data_dir.join("updates")
+    }
+
     pub fn runtime_status_path(&self) -> PathBuf {
         self.data_dir.join("status.json")
     }

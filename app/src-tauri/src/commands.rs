@@ -188,6 +188,11 @@ pub fn open_update_page(ctrl: State<'_, SharedController>) -> Result<(), String>
 }
 
 #[tauri::command]
+pub async fn install_update(ctrl: State<'_, SharedController>) -> Result<AppState, String> {
+    ctrl.install_update().await
+}
+
+#[tauri::command]
 pub async fn run_legacy_migration(
     ctrl: State<'_, SharedController>,
     remove_old: bool,

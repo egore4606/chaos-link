@@ -142,6 +142,37 @@ const tests = {
     await app.page.getByRole('dialog').waitFor({ state: 'detached' })
     await app.done()
   },
+  async 'the beta is installed without leaving the app'() {
+    const app = await open()
+    await app.tab('Настройки')
+    await app.page.getByText('Бета', { exact: true }).click()
+    await app.see('Готова бета 9.1.0-beta.1')
+    await app.button('Обновить').click()
+    await app.see('Скачиваю')
+    await app.page.getByRole('progressbar').waitFor()
+    // Other pages show the same progress.
+    await app.tab('Комната')
+    await app.see('Устанавливаю')
+    assert.equal(await app.button('Обновить').count(), 0)
+    await app.done()
+  },
+  async 'a failed update can be repeated or done by hand'() {
+    const app = await open()
+    await app.show('update_failed')
+    await app.see('Проверь интернет')
+    await app.button('Скачать вручную').waitFor()
+    await app.show('update_and_corrupt')
+    await app.see('Вышла версия 1.2.0')
+    await app.page.locator('.notice.update').getByRole('button', { name: 'Скрыть' }).click()
+    assert.equal(await app.page.locator('.notice.update').count(), 0)
+    // Hidden above the room, but the settings still offer it.
+    await app.tab('Настройки')
+    await app.button('Обновить').waitFor()
+    await app.show('update_failed')
+    await app.button('Попробовать ещё раз').click()
+    await app.see('Скачиваю')
+    await app.done()
+  },
 }
 
 // Nothing may stick out of the window or be cut, in either language, down to the smallest size.

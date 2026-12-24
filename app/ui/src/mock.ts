@@ -8,9 +8,19 @@ import type {
   EffectView,
   Language,
   MockScenario,
+  UpdateInfo,
   ScreamerFolderKind,
   SettingsPatch,
 } from './types'
+
+const MOCK_BETA: UpdateInfo = {
+  version: '9.1.0-beta.1',
+  releaseUrl: 'https://github.com/egore4606/chaos-link/releases',
+  publishedAt: null,
+  beta: true,
+  backToStable: false,
+  canInstall: true,
+}
 
 const PERMANENT_BLOCK = 9007199254740991
 
@@ -104,7 +114,7 @@ function defaultSettings(language: Language): AppSettings {
 function makeBaseState(language: Language): AppState {
   const settings = defaultSettings(language)
   return {
-    appVersion: '1.1.0-beta.1',
+    appVersion: '1.1.0-beta.2',
     serverTime: Date.now(),
     roomStatus: { kind: 'stopped' },
     paused: false,
@@ -141,6 +151,7 @@ function makeBaseState(language: Language): AppState {
       error: null,
     },
     updateAvailable: null,
+    updateProgress: null,
     legacyMigration: null,
     corruptFiles: [],
     showTrayNotice: false,
@@ -372,6 +383,14 @@ export function createMockApi(): AppApi {
         state = s
         break
       }
+      case 'updating':
+      case 'update_failed': {
+        const s = makeOnlineState(lang)
+        s.updateAvailable = MOCK_BETA
+        s.updateProgress = scenario === 'updating' ? { kind: 'downloading', percent: 43 } : { kind: 'failed', reason: 'network' }
+        state = s
+        break
+      }
       case 'update_and_corrupt': {
         const s = makeOnlineState(lang)
         s.updateAvailable = {
@@ -380,6 +399,7 @@ export function createMockApi(): AppApi {
           publishedAt: '2026-12-24T00:00:00Z',
           beta: false,
           backToStable: false,
+          canInstall: true,
         }
         s.corruptFiles = [
           {
@@ -735,7 +755,7 @@ export function createMockApi(): AppApi {
     async checkForUpdates(_force: boolean) {
       state.settings.lastUpdateCheckAt = Date.now()
       state.updateAvailable = state.settings.updateChannel === 'beta'
-        ? { version: '9.1.0-beta.1', releaseUrl: 'https://github.com/egore4606/chaos-link/releases', publishedAt: null, beta: true, backToStable: false }
+        ? MOCK_BETA
         : null
       emit()
       return cloneState()
@@ -745,6 +765,17 @@ export function createMockApi(): AppApi {
       if (state.updateAvailable) {
         window.open(state.updateAvailable.releaseUrl, '_blank', 'noopener,noreferrer')
       }
+    },
+
+    async installUpdate() {
+      for (let percent = 0; percent <= 100; percent += 20) {
+        state.updateProgress = { kind: 'downloading', percent }
+        emit()
+        await new Promise(resolve => window.setTimeout(resolve, 150))
+      }
+      state.updateProgress = { kind: 'installing' }
+      emit()
+      return cloneState()
     },
 
     async runLegacyMigration(_removeOld: boolean) {

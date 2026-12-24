@@ -4,6 +4,7 @@ import { readEvent } from './events'
 import { Scene, useHit } from './Scene'
 import type { EffectId, GuestInfo } from './types'
 import { ago, Combo, Dialog, duration, Icon, type Page } from './ui'
+import { UpdateButton } from './Update'
 
 export function RoomPage(page: Page) {
   const { state } = page
@@ -36,7 +37,8 @@ function Brakes({ state, t }: Page) {
   return <section className="brakes"><h2>{t.consent.stop}</h2><Combo keys={state.hotkey.shortcut}/><p>{t.consent.stopText}</p></section>
 }
 
-function Status({ state, t, api, now, run }: Page) {
+function Status(page: Page) {
+  const { state, t, api, now, run } = page
   const [closing, setClosing] = useState(false)
   const { roomStatus: status, paused } = state
   const guests = state.guests.filter(guest => !guest.isAdmin)
@@ -59,7 +61,7 @@ function Status({ state, t, api, now, run }: Page) {
       {kind === 'starting' && <div className="pips" aria-hidden="true">{[0, 1, 2].map(i => <i key={i} className={i < step ? 'done' : i === step ? 'now' : ''}/>)}</div>}</div>
     <div className="actions">
       {!running && <button className="button main" onClick={() => void run(api.startRoom())}>{kind === 'error' ? t.room.retry : t.room.open}</button>}
-      {kind === 'error' && status.kind === 'error' && status.error.code === 'update_required' && state.updateAvailable && <button className="button" onClick={() => void run(api.openUpdatePage())}>{t.notices.download}</button>}
+      {kind === 'error' && status.kind === 'error' && status.error.code === 'update_required' && <UpdateButton {...page} className="button"/>}
       {kind === 'online' && <button className="button" onClick={() => void run(api.setPaused(true))}>{t.room.pause}</button>}
       {kind === 'paused' && <button className="button main" onClick={() => void run(api.setPaused(false))}>{t.room.resume}</button>}
       {running && <button className="button" disabled={closing} onClick={close}>{closing ? t.room.closing : kind === 'starting' ? t.cancel : t.room.close}</button>}

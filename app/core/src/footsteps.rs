@@ -7,7 +7,8 @@ use rand::{Rng, SeedableRng};
 pub const FOOTSTEP_RATE: u32 = 44_100;
 /// How long somebody needs to get from far away to right behind the player.
 const APPROACH_SECONDS: f32 = 5.0;
-const PACE_SECONDS: f32 = 0.42;
+/// The pace of somebody running in CS2.
+const PACE_SECONDS: f32 = 0.33;
 
 /// Puts single mono steps one after another into a stereo track. They start quiet and dull,
 /// get closer, and wander from one ear to the other.

@@ -53,6 +53,7 @@ function createTauriApi(): AppApi {
     restartAsAdministrator: () => invoke<void>('restart_as_administrator'),
     checkForUpdates: (force: boolean) => invoke<AppState>('check_for_updates', { force }),
     openUpdatePage: () => invoke<void>('open_update_page'),
+    installUpdate: () => invoke<AppState>('install_update'),
     runLegacyMigration: (removeOld: boolean) =>
       invoke<AppState>('run_legacy_migration', { removeOld }),
     dismissLegacyMigration: () => invoke<AppState>('dismiss_legacy_migration'),

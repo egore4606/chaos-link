@@ -7,7 +7,8 @@ import { JournalPage } from './JournalPage'
 import { RoomPage } from './RoomPage'
 import { SettingsPage } from './SettingsPage'
 import type { AppState, EffectId, Language, MockScenario } from './types'
-import { Combo, Dialog, offerTitle, type Page } from './ui'
+import { Combo, Dialog, type Page } from './ui'
+import { UpdateNotice } from './Update'
 
 type Tab = keyof Dictionary['tabs']
 const TABS: Tab[] = ['room', 'effects', 'journal', 'settings']
@@ -72,7 +73,7 @@ export function App() {
         {canStop && <button className="button main stop" title={`${t.stopAllHint} (${state.hotkey.shortcut})`} onClick={() => void run(api.emergencyStop())}>{t.stopAll}</button>}
       </header>
       <main key={tab}>
-        <Notices {...page} onHotkey={() => setTab('settings')}/>
+        <Notices {...page} tab={tab} onHotkey={() => setTab('settings')}/>
         {tab === 'room' && <RoomPage {...page}/>}
         {tab === 'effects' && <EffectsPage {...page} selected={effect} onSelect={setEffect}/>}
         {tab === 'journal' && <JournalPage {...page}/>}
@@ -98,8 +99,9 @@ function Consent({ state, t, lang, api, run }: Page) {
   </main>
 }
 
-function Notices({ state, t, api, run, onHotkey }: Page & { onHotkey(): void }) {
-  const { elevated, hotkey, corruptFiles, updateAvailable, legacyMigration: old } = state
+function Notices({ tab, onHotkey, ...page }: Page & { tab: Tab; onHotkey(): void }) {
+  const { state, t, api, run } = page
+  const { elevated, hotkey, corruptFiles, updateAvailable, updateProgress, legacyMigration: old } = state
   const [hiddenScreen, setHiddenScreen] = useState(false)
   const [hiddenUpdate, setHiddenUpdate] = useState('')
   const items: ReactNode[] = []
@@ -119,12 +121,13 @@ function Notices({ state, t, api, run, onHotkey }: Page & { onHotkey(): void }) 
     if (old.status === 'failed') add('old', 'bad', t.notices.migrationFailed, old.error ?? '', choices)
     if (old.status === 'completed') add('old', 'info', t.notices.migrated, '', <button className="chip" onClick={() => void run(api.dismissLegacyMigration())}>{t.hide}</button>)
   }
-  if (updateAvailable && hiddenUpdate !== updateAvailable.version) add('update', 'info', offerTitle(updateAvailable, t), updateAvailable.backToStable ? t.notices.backToStableText : updateAvailable.beta ? t.notices.updateBetaText : t.notices.updateText, <><button className="chip strong" onClick={() => void run(api.openUpdatePage())}>{t.notices.download}</button><button className="chip" onClick={() => setHiddenUpdate(updateAvailable.version)}>{t.hide}</button></>)
+  // The settings page has its own place for it.
+  if (updateAvailable && tab !== 'settings' && (hiddenUpdate !== updateAvailable.version || updateProgress)) items.push(<UpdateNotice key="update" {...page} onHide={() => { setHiddenUpdate(updateAvailable.version) }}/>)
   return items.length ? <div className="notices">{items}</div> : null
 }
 
 /** Only in a browser: switches between prepared states while working on the design. */
 function MockBar() {
-  const scenarios: MockScenario[] = ['first_start', 'stopped', 'starting', 'online', 'paused', 'reconnecting', 'error', 'elevated_game', 'fullscreen_game', 'hotkey_conflict', 'legacy_migration', 'update_and_corrupt', 'testing_effect', 'closing']
+  const scenarios: MockScenario[] = ['first_start', 'stopped', 'starting', 'online', 'paused', 'reconnecting', 'error', 'elevated_game', 'fullscreen_game', 'hotkey_conflict', 'legacy_migration', 'update_and_corrupt', 'updating', 'update_failed', 'testing_effect', 'closing']
   return <select className="mock" aria-label="Mock" onChange={event => api.applyMockScenario?.(event.target.value as MockScenario)} defaultValue="online">{scenarios.map(name => <option key={name}>{name}</option>)}</select>
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Language, SettingsPatch, UpdateChannel } from './types'
 import { Combo, Dialog, offerTitle, Switch, type Page } from './ui'
+import { UpdateNotice } from './Update'
 
 export function SettingsPage(page: Page) {
   const { state, t, lang, api, run } = page
@@ -21,7 +22,7 @@ export function SettingsPage(page: Page) {
   return <div className="desk settings">
     <div>
       <section><h2>{t.settings.launch}</h2>{flag('startWithWindows')}{flag('autoStartRoom')}{flag('closeToTray')}</section>
-      <section><h2>{t.settings.updates}</h2>{flag('checkUpdates')}
+      <section><h2>{t.settings.updates}</h2><UpdateNotice {...page}/>{flag('checkUpdates')}
         <div className="row"><span id="channel"><b>{t.settings.channel}</b><small>{t.settings.channelNote[settings.updateChannel]}</small></span>
           <div className="choice small" role="radiogroup" aria-labelledby="channel">{(['stable', 'beta'] as const).map(id => <label key={id}><input type="radio" name="channel" checked={settings.updateChannel === id} onChange={() => void choose(id)}/><span>{t.settings[id]}</span></label>)}</div></div>
         <div className="row"><span><b>{t.settings.version(state.appVersion)}</b>{checking === 'done' && <small role="status">{offer ?? t.settings.upToDate}</small>}{checking === 'failed' && <small role="status">{t.settings.checkFailed}</small>}</span>

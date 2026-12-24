@@ -3,7 +3,8 @@ name: Windows App
 on:
   workflow_call:
   push:
-    branches: [main, feat/shared-website, feat/windows-app]
+    # feat/windows-app is checked through its pull request.
+    branches: [main, feat/shared-website, feat/new-effects]
   pull_request:
     branches: [main, feat/shared-website]
   workflow_dispatch:

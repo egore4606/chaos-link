@@ -128,7 +128,15 @@ export interface UpdateInfo {
   beta: boolean
   /** The normal version is older than the installed test build. */
   backToStable: boolean
+  /** The app can install it itself. Otherwise only the release page helps. */
+  canInstall: boolean
 }
+
+export type UpdateFailure = 'network' | 'damaged' | 'disk' | 'blocked'
+export type UpdateProgress =
+  | { kind: 'downloading'; percent: number }
+  | { kind: 'installing' }
+  | { kind: 'failed'; reason: UpdateFailure }
 
 export interface CorruptFileNotice {
   fileName: string
@@ -202,6 +210,7 @@ export interface AppState {
   exclusiveFullscreen: boolean
   hotkey: HotkeyStatus
   updateAvailable: UpdateInfo | null
+  updateProgress: UpdateProgress | null
   legacyMigration: LegacyMigrationInfo | null
   corruptFiles: CorruptFileNotice[]
   showTrayNotice: boolean
@@ -240,6 +249,8 @@ export type MockScenario =
   | 'hotkey_conflict'
   | 'legacy_migration'
   | 'update_and_corrupt'
+  | 'updating'
+  | 'update_failed'
   | 'testing_effect'
   | 'closing'
 
@@ -270,6 +281,7 @@ export interface AppApi {
   restartAsAdministrator(): Promise<void>
   checkForUpdates(force: boolean): Promise<AppState>
   openUpdatePage(): Promise<void>
+  installUpdate(): Promise<AppState>
   runLegacyMigration(removeOld: boolean): Promise<AppState>
   dismissLegacyMigration(): Promise<AppState>
   dismissCorruptNotice(): Promise<AppState>

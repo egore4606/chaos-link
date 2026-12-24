@@ -320,6 +320,27 @@ pub struct UpdateInfo {
     pub beta: bool,
     /// The normal version is older than the installed test build.
     pub back_to_stable: bool,
+    /// The app can install it itself. Otherwise only the release page helps.
+    pub can_install: bool,
+}
+
+/// How far the update the user asked for has come.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum UpdateProgress {
+    Downloading { percent: u8 },
+    Installing,
+    Failed { reason: UpdateFailure },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateFailure {
+    Network,
+    Damaged,
+    Disk,
+    /// Windows or an antivirus did not let the installer start.
+    Blocked,
 }
 
 /// Notice emitted when a corrupt settings/secrets file was quarantined and reset.
@@ -512,6 +533,7 @@ pub struct AppState {
     pub exclusive_fullscreen: bool,
     pub hotkey: HotkeyStatus,
     pub update_available: Option<UpdateInfo>,
+    pub update_progress: Option<UpdateProgress>,
     pub legacy_migration: Option<LegacyMigrationInfo>,
     pub corrupt_files: Vec<CorruptFileNotice>,
     pub show_tray_notice: bool,

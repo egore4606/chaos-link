@@ -180,6 +180,37 @@ console.log('Confirmed room withdrawn from website (HTTP 404)');
     Assert (Test-Path -LiteralPath $testScreamerFile -PathType Leaf) 'upgrade preserved user screamer file'
     Assert (-not (Test-Path -LiteralPath $desktopLnk)) 'upgrade did not create unwanted desktop shortcut'
 
+    # 4b. The app updates itself: same switches as `launch_installer` in src-tauri/src/win32/system.rs.
+    # The room was open, so the new version must open it again although auto-start is off.
+    Write-Host '=== Step 4b: Update from inside the running app ==='
+    $initialSettings.autoStartRoom = $false
+    [IO.File]::WriteAllText($settingsPath, ($initialSettings | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
+    Start-Process -FilePath $exePath -ArgumentList '--resume-room' -WorkingDirectory $installDir | Out-Null
+    $beforeUpdate = Wait-ForRoomOnline -TimeoutSeconds 90
+    $oldPid = (Get-Process -Name 'ChaosLink').Id
+    $updatesDir = Join-Path $dataDir 'updates'
+    New-Item -ItemType Directory -Force -Path $updatesDir | Out-Null
+    $downloaded = Join-Path $updatesDir 'ChaosLink-Setup.exe'
+    Copy-Item -LiteralPath $InstallerPath -Destination $downloaded
+    $updateProc = Start-Process -FilePath $downloaded -ArgumentList '/P', '/UPDATE', '/R', '/ARGS', '--resume-room' -WorkingDirectory $updatesDir -PassThru
+    Assert ($updateProc.WaitForExit(90000)) 'update installer finished by itself'
+    Assert ($updateProc.ExitCode -eq 0) 'update installer succeeded'
+    $deadline = (Get-Date).AddSeconds(90)
+    do {
+        Start-Sleep -Milliseconds 500
+        $afterUpdate = Wait-ForRoomOnline -TimeoutSeconds 90
+    } while ($afterUpdate.tunnelUrl -eq $beforeUpdate.tunnelUrl -and (Get-Date) -lt $deadline)
+    $newProc = @(Get-Process -Name 'ChaosLink')
+    Assert ($newProc.Count -eq 1 -and $newProc[0].Id -ne $oldPid) 'the new version runs, the old one is gone'
+    Assert ($afterUpdate.roomCode -eq $online.roomCode) 'the open room came back under the same code'
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Test-Path -LiteralPath $updatesDir) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+    Assert (-not (Test-Path -LiteralPath $updatesDir)) 'the used installer was removed'
+    Start-Process -FilePath $exePath -ArgumentList '--quit' -Wait
+    Assert (Wait-NoProcesses -TimeoutSeconds 20) 'the updated app closes cleanly'
+    $initialSettings.autoStartRoom = $true
+    [IO.File]::WriteAllText($settingsPath, ($initialSettings | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
+
     # 5. Uninstall while running closes app cleanly and leaves nothing behind.
     Write-Host '=== Step 5: Uninstall closes running app and leaves nothing behind ==='
     # Add autostart registry entry to verify uninstaller removes it too.
