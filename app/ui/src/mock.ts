@@ -89,6 +89,7 @@ function defaultSettings(language: Language): AppSettings {
     trayExplained: false,
     emergencyHotkey: 'Ctrl+Shift+F12',
     checkUpdates: true,
+    updateChannel: 'stable',
     lastUpdateCheckAt: Date.now() - 3600_000,
     directoryUrl: 'https://chaos.egore4606.eu',
     localRoom: 'K7M2',
@@ -103,7 +104,7 @@ function defaultSettings(language: Language): AppSettings {
 function makeBaseState(language: Language): AppState {
   const settings = defaultSettings(language)
   return {
-    appVersion: '1.1.0',
+    appVersion: '1.1.0-beta.1',
     serverTime: Date.now(),
     roomStatus: { kind: 'stopped' },
     paused: false,
@@ -377,6 +378,8 @@ export function createMockApi(): AppApi {
           version: '1.2.0',
           releaseUrl: 'https://github.com/egore4606/chaos-link/releases/tag/v1.2.0',
           publishedAt: '2026-12-24T00:00:00Z',
+          beta: false,
+          backToStable: false,
         }
         s.corruptFiles = [
           {
@@ -653,6 +656,10 @@ export function createMockApi(): AppApi {
         state.settings.checkUpdates = patch.checkUpdates
         if (!patch.checkUpdates) state.updateAvailable = null
       }
+      if (patch.updateChannel !== undefined && patch.updateChannel !== state.settings.updateChannel) {
+        state.settings.updateChannel = patch.updateChannel
+        state.updateAvailable = null
+      }
       if (patch.emergencyHotkey !== undefined) {
         const trimmed = patch.emergencyHotkey.trim()
         if (!trimmed.includes('+')) {
@@ -727,6 +734,9 @@ export function createMockApi(): AppApi {
 
     async checkForUpdates(_force: boolean) {
       state.settings.lastUpdateCheckAt = Date.now()
+      state.updateAvailable = state.settings.updateChannel === 'beta'
+        ? { version: '9.1.0-beta.1', releaseUrl: 'https://github.com/egore4606/chaos-link/releases', publishedAt: null, beta: true, backToStable: false }
+        : null
       emit()
       return cloneState()
     },

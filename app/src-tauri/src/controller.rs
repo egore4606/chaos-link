@@ -914,6 +914,13 @@ impl AppController {
                     d.update_available = None;
                 }
             }
+            if let Some(channel) = patch.update_channel {
+                if d.settings.update_channel != channel {
+                    d.settings.update_channel = channel;
+                    d.settings.last_update_check_at = None;
+                    d.update_available = None;
+                }
+            }
             if let Some(dir) = patch.screamer_images_dir {
                 let trimmed = dir.trim();
                 if !trimmed.is_empty() {
@@ -1056,34 +1063,41 @@ impl AppController {
 
     pub async fn check_for_updates(&self, force: bool) -> Result<AppState, String> {
         let now = now_unix_ms();
-        let should_run = {
+        let (should_run, channel) = {
             let d = self.lock_data();
-            if force {
-                true
-            } else {
-                should_auto_check(
-                    d.settings.check_updates,
-                    d.settings.last_update_check_at,
-                    now,
-                )
-            }
+            let settings = &d.settings;
+            let due = should_auto_check(
+                settings.check_updates,
+                settings.update_channel,
+                settings.last_update_check_at,
+                now,
+            );
+            (force || due, settings.update_channel)
         };
         if !should_run {
             return Ok(self.snapshot());
         }
 
-        let fetched = check_latest_release(APP_VERSION).await;
+        let fetched = check_latest_release(APP_VERSION, channel).await;
+        let failed = fetched.as_ref().err().map(ToString::to_string);
         let settings_to_save = {
             let mut d = self.lock_data();
-            d.settings.last_update_check_at = Some(now);
-            if let Ok(info) = fetched {
-                d.update_available = info;
+            // The answer is worthless if the channel was changed while it was on its way.
+            if d.settings.update_channel == channel {
+                if let Ok(info) = fetched {
+                    d.settings.last_update_check_at = Some(now);
+                    d.update_available = info;
+                }
             }
             d.settings.clone()
         };
         let _ = save_settings(&self.paths, &settings_to_save);
         self.emit_state();
-        Ok(self.snapshot())
+        // "You have the latest version" would be a lie when nobody answered.
+        match failed {
+            Some(error) if force => Err(error),
+            _ => Ok(self.snapshot()),
+        }
     }
 
     pub fn open_update_page(&self) -> Result<(), String> {

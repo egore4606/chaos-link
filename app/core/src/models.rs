@@ -3,6 +3,26 @@ use std::collections::BTreeMap;
 
 use crate::{CONSENT_VERSION, DEFAULT_DIRECTORY_URL};
 
+/// Which releases the app offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateChannel {
+    Stable,
+    /// Test builds as well. They come out earlier and may have faults.
+    Beta,
+}
+
+impl Default for UpdateChannel {
+    /// Whoever installed a test build by hand keeps getting them until they choose otherwise.
+    fn default() -> Self {
+        if crate::APP_VERSION.contains('-') {
+            Self::Beta
+        } else {
+            Self::Stable
+        }
+    }
+}
+
 /// Supported UI languages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -296,6 +316,10 @@ pub struct UpdateInfo {
     pub version: String,
     pub release_url: String,
     pub published_at: Option<String>,
+    /// A test build.
+    pub beta: bool,
+    /// The normal version is older than the installed test build.
+    pub back_to_stable: bool,
 }
 
 /// Notice emitted when a corrupt settings/secrets file was quarantined and reset.
@@ -360,6 +384,7 @@ pub struct AppSettings {
     pub tray_explained: bool,
     pub emergency_hotkey: String,
     pub check_updates: bool,
+    pub update_channel: UpdateChannel,
     pub last_update_check_at: Option<i64>,
     pub directory_url: String,
     pub local_room: String,
@@ -368,7 +393,20 @@ pub struct AppSettings {
     pub legacy_migration_done: bool,
     /// Which set of built-in screamers was copied, so that deleted ones do not come back.
     pub starter_screamers: u32,
+    #[serde(deserialize_with = "known_effects")]
     pub effects: BTreeMap<EffectId, EffectConfig>,
+}
+
+/// Skips effects this version does not have: the file may come from a newer test build, and
+/// going back must not cost the host all other settings.
+fn known_effects<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<EffectId, EffectConfig>, D::Error> {
+    let all = BTreeMap::<String, EffectConfig>::deserialize(deserializer)?;
+    Ok(all
+        .into_iter()
+        .filter_map(|(id, config)| EffectId::parse(&id).map(|id| (id, config)))
+        .collect())
 }
 
 impl Default for AppSettings {
@@ -407,6 +445,7 @@ impl AppSettings {
             tray_explained: false,
             emergency_hotkey: "Ctrl+Shift+F12".to_string(),
             check_updates: true,
+            update_channel: UpdateChannel::default(),
             last_update_check_at: None,
             directory_url: DEFAULT_DIRECTORY_URL.to_string(),
             local_room,
@@ -497,6 +536,7 @@ pub struct SettingsPatch {
     pub close_to_tray: Option<bool>,
     pub emergency_hotkey: Option<String>,
     pub check_updates: Option<bool>,
+    pub update_channel: Option<UpdateChannel>,
     pub screamer_images_dir: Option<String>,
     pub screamer_sounds_dir: Option<String>,
 }

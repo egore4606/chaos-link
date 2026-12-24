@@ -1,4 +1,4 @@
-import type { EffectId, RoomStep } from '../types'
+import type { EffectId, RoomStep, UpdateChannel } from '../types'
 
 type Pair = readonly [title: string, text: string]
 
@@ -45,6 +45,7 @@ export interface Dictionary {
     launch: string; startWithWindows: string; startWithWindowsNote: string; autoStartRoom: string; autoStartRoomNote: string
     closeToTray: string; closeToTrayNote: string; emergency: string; emergencyNote: string; changeHotkey: string; pressHotkey: string
     hotkeyRule: string; language: string; updates: string; checkUpdates: string; checkUpdatesNote: string; checkNow: string
+    channel: string; channelNote: Record<UpdateChannel, string>; stable: string; beta: string; checkFailed: string
     checking: string; upToDate: string; data: string; diagnostics: string; diagnosticsNote: string; save: string
     saved(path: string): string; deleteAll: string; deleteAllNote: string; delete: string; deleteTitle: string; deleteText: string
     deleteConfirm: string; version(v: string): string
@@ -52,6 +53,7 @@ export interface Dictionary {
   notices: {
     elevated: string; elevatedOther: string; elevatedText: string; fullscreen: string; fullscreenText: string; restart: string; hotkey: string; hotkeyText(keys: string): string
     chooseHotkey: string; corrupt: string; corruptText(files: string): string; update(v: string): string; updateText: string
+    updateBeta(v: string): string; updateBetaText: string; backToStable(v: string): string; backToStableText: string
     download: string; migration: string; migrationText(images: number, sounds: number): string; migrate: string; migrateOnly: string
     skip: string; migrating: string; migrated: string; migrationFailed: string
   }
@@ -252,6 +254,11 @@ export const en: Dictionary = {
     updates: 'Updates',
     checkUpdates: 'Check once a day',
     checkUpdatesNote: 'The app asks GitHub for the latest version number. It never downloads anything by itself.',
+    channel: 'Which versions to offer',
+    channelNote: { stable: 'Tested versions for everybody.', beta: 'New features before others get them. Betas may have faults.' },
+    stable: 'Stable',
+    beta: 'Beta',
+    checkFailed: 'Could not ask for new versions. Check the internet connection and try again.',
     checkNow: 'Check now',
     checking: 'Checking…',
     upToDate: 'You have the latest version.',
@@ -283,6 +290,10 @@ export const en: Dictionary = {
     corruptText: files => `We started fresh. The old file is still there: ${files}`,
     update: v => `Version ${v} is out`,
     updateText: 'It installs over this one and keeps your settings.',
+    updateBeta: v => `Beta ${v} is ready`,
+    updateBetaText: 'A test version: it has new features and may have faults. It installs over this one and keeps your settings. ChaosLink-Setup.exe is at the bottom of the page, under Assets.',
+    backToStable: v => `The stable version is ${v}`,
+    backToStableText: 'You have a beta. Install the stable version over it to go back. Your settings stay.',
     download: 'Download',
     migration: 'Found an older Chaos Link',
     migrationText: (images, sounds) => `We will move the room code, the password and the jumpscare files (pictures: ${images}, sounds: ${sounds}). The old version is removed only after everything is copied.`,

@@ -45,5 +45,7 @@ jobs:
 
       - name: Publish the GitHub release
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Chaos Link ${TAG#v}" --generate-notes
+          # v1.2.0-beta.1 is a test build: only the beta channel of the app offers it.
+          case "$TAG" in *-*) kind=--prerelease ;; *) kind=--latest ;; esac
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Chaos Link ${TAG#v}" --generate-notes "$kind"
           gh release upload "$TAG" --clobber dist/ChaosLink-Setup.exe dist/SHA256SUMS.txt
