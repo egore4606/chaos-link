@@ -288,6 +288,8 @@ export function createMockApi(): AppApi {
       case 'paused': {
         const s = makeOnlineState(lang)
         s.paused = true
+        // Passwords carried over from the old version are this long.
+        s.invitation.guestPassword = 'ef01209ffc369afec777b620a12d1276'
         state = s
         break
       }

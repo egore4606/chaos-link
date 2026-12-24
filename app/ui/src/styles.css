@@ -69,7 +69,8 @@ main { overflow-y: auto; scrollbar-color: var(--line) transparent }
 .ticket { padding: 24px; border-radius: 20px; background: #fff; color: var(--ink); box-shadow: 0 8px 0 #1b1330 }
 .ticket dl { display: grid; gap: 14px }
 .ticket dt { font-size: 14px; font-weight: 650; color: #5a5070 }
-.ticket .code { font-size: 21px; line-height: 1.25 }
+.ticket .code { font-size: 21px; line-height: 1.25; overflow-wrap: anywhere }
+.ticket .long { font-size: 14px; letter-spacing: .02em }
 .ticket .big { font-size: 35px; white-space: nowrap }
 .ticket .main { width: 100%; margin-top: 20px; font-size: 17px; min-height: 56px }
 .ticket p { margin-top: 12px; font-size: 14.5px }

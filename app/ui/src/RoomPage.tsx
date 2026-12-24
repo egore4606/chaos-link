@@ -80,7 +80,7 @@ function Ticket({ state, t, api, run }: Page) {
   const change = () => { setAsking(false); void run(api.regeneratePassword()) }
   return <section className="ticket">
     <dl><div><dt>{t.room.code}</dt><dd className="code big">{roomCode?.replace(/^(.{4})(.{4})$/, '$1 $2')}</dd></div>
-      <div><dt>{t.room.password}</dt><dd className="code">{guestPassword}</dd></div></dl>
+      <div><dt>{t.room.password}</dt><dd className={guestPassword.length > 12 ? 'code long' : 'code'}>{guestPassword}</dd></div></dl>
     <button className="button main" onClick={() => void copy()}><Icon name={copied ? 'check' : 'copy'}/>{copied ? t.room.copied : t.room.copy}</button>
     <p>{t.room.copyNote}</p>
     <button className="link" onClick={() => state.guests.length ? setAsking(true) : change()}>{t.room.newPassword}</button>
