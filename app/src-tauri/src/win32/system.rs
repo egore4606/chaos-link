@@ -563,8 +563,8 @@ pub fn open_path_in_shell(target: &str) -> Result<(), String> {
 /// for Windows with Edge cut out) and offers Microsoft's own installer.
 pub fn report_missing_webview() {
     let text = to_wide(match detect_windows_language() {
-        Language::Ru => "Chaos Link не может показать окно: на этом компьютере нет Microsoft Edge WebView2 или он повреждён.\n\nСкачать WebView2 с сайта Microsoft? Установи его и запусти Chaos Link снова.\n\nЕсли установщик ответит, что WebView2 уже установлен, сначала удали или исправь его в «Параметрах» Windows, в списке приложений.",
-        Language::En => "Chaos Link cannot show its window: Microsoft Edge WebView2 is missing or damaged on this computer.\n\nDownload WebView2 from Microsoft? Install it, then start Chaos Link again.\n\nIf the installer says WebView2 is already installed, remove or repair it first in Windows Settings, in the list of apps.",
+        Language::Ru => "Chaos Link не может показать окно: на этом компьютере нет Microsoft Edge WebView2 или он повреждён.\n\nСкачать установщик WebView2 с сайта Microsoft? Запусти скачанный файл, а потом снова открой Chaos Link.\n\nЕсли установщик откажется работать, напиши нам: github.com/egore4606/chaos-link/issues",
+        Language::En => "Chaos Link cannot show its window: Microsoft Edge WebView2 is missing or damaged on this computer.\n\nDownload the WebView2 installer from Microsoft? Run the downloaded file, then open Chaos Link again.\n\nIf the installer refuses, tell us: github.com/egore4606/chaos-link/issues",
     });
     let title = to_wide("Chaos Link");
     // SAFETY: `text` and `title` are valid NUL-terminated UTF-16 buffers for the call.
