@@ -1,15 +1,21 @@
-use chaos_link_core::effects::{InputBackend, KeyCode, MouseButton, OverlayHandle};
+use chaos_link_core::effects::{InputBackend, KeyCode, Message, MouseButton, OverlayHandle};
 use std::mem::size_of;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
-    KEYEVENTF_SCANCODE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE,
-    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT,
+    GetAsyncKeyState, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
+    KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MAPVK_VK_TO_VSC_EX,
+    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
+    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT, VK_CONTROL, VK_LBUTTON, VK_MBUTTON,
+    VK_MENU, VK_RBUTTON, VK_SHIFT,
 };
 
 use crate::win32::hooks::{clear_all_hook_masks_immediately, HookService, CHAOS_EXTRA_INFO};
-use crate::win32::overlay::{close_all_overlays, show_flash_overlay, show_screamer_overlay};
+use crate::win32::overlay::{
+    close_all_overlays, play_footsteps, show_ad_overlay, show_flash_overlay, show_keyhole_overlay,
+    show_message_overlay, show_screamer_overlay,
+};
+use crate::win32::roach::show_roach_overlay;
 use crate::win32::system::{ensure_cs2_foreground_win32, foreground_rejects_input};
 
 /// Windows drops our input silently when the active window runs as administrator, so report the
@@ -19,6 +25,27 @@ fn refuse_if_foreground_is_elevated() -> Result<(), String> {
         return Err("Игра запущена от имени администратора".to_string());
     }
     Ok(())
+}
+
+/// A key press or release that carries our tag, so our own hook lets it through.
+pub(super) fn make_key_input(key: KeyCode, up: bool) -> INPUT {
+    let flags = if up {
+        KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP
+    } else {
+        KEYEVENTF_SCANCODE
+    };
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: 0,
+                wScan: key.scan_code(),
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: CHAOS_EXTRA_INFO,
+            },
+        },
+    }
 }
 
 static PANIC_RELEASE_BACKEND: OnceLock<Arc<Win32InputBackend>> = OnceLock::new();
@@ -81,23 +108,56 @@ impl Win32InputBackend {
         Ok(())
     }
 
-    fn make_key_input(key: KeyCode, up: bool) -> INPUT {
-        let flags = if up {
-            KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP
-        } else {
-            KEYEVENTF_SCANCODE
-        };
-        INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: 0,
-                    wScan: key.scan_code(),
-                    dwFlags: flags,
-                    time: 0,
-                    dwExtraInfo: CHAOS_EXTRA_INFO,
-                },
-            },
+    /// Sends "up" for every key and mouse button that is down and that we did not press.
+    fn release_what_the_player_holds(&self) {
+        let pressed = self.pressed();
+        let mut inputs = Vec::new();
+        for vk in 0x08..0xFFu16 {
+            // SAFETY: Both calls only read keyboard state and tables.
+            let (down, scan) = unsafe {
+                (
+                    GetAsyncKeyState(i32::from(vk)) as u16 & 0x8000 != 0,
+                    MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC_EX),
+                )
+            };
+            // Ctrl, Shift and Alt are reported twice; the left and right ones are enough.
+            if !down || scan == 0 || matches!(vk, VK_SHIFT | VK_CONTROL | VK_MENU) {
+                continue;
+            }
+            let ours = KeyCode::from_scan_code((scan & 0xFF) as u16)
+                .is_some_and(|key| pressed.keys & key.bit() != 0);
+            if ours {
+                continue;
+            }
+            let mut input = make_key_input(KeyCode::W, true);
+            let extended = if scan & 0xFF00 != 0 {
+                KEYEVENTF_EXTENDEDKEY
+            } else {
+                0
+            };
+            input.Anonymous.ki.wScan = (scan & 0xFF) as u16;
+            input.Anonymous.ki.dwFlags = KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP | extended;
+            inputs.push(input);
+        }
+        for (vk, flag, ours) in [
+            (VK_LBUTTON, MOUSEEVENTF_LEFTUP, pressed.left),
+            (VK_RBUTTON, MOUSEEVENTF_RIGHTUP, pressed.right),
+            (VK_MBUTTON, MOUSEEVENTF_MIDDLEUP, false),
+        ] {
+            // SAFETY: Reads the state of a mouse button.
+            if !ours && unsafe { GetAsyncKeyState(i32::from(vk)) } as u16 & 0x8000 != 0 {
+                inputs.push(Self::make_mouse_input(0, 0, flag));
+            }
+        }
+        if !inputs.is_empty() {
+            // SAFETY: `inputs` is a contiguous initialized slice of `INPUT` structs.
+            unsafe {
+                SendInput(
+                    inputs.len() as u32,
+                    inputs.as_ptr(),
+                    size_of::<INPUT>() as i32,
+                );
+            }
         }
     }
 
@@ -123,7 +183,7 @@ impl InputBackend for Win32InputBackend {
         refuse_if_foreground_is_elevated()?;
         // The lock is kept while sending, so `release_all` cannot slip in between.
         let mut pressed = self.pressed();
-        Self::send_single_input(Self::make_key_input(key, false))?;
+        Self::send_single_input(make_key_input(key, false))?;
         pressed.keys |= key.bit();
         Ok(())
     }
@@ -134,13 +194,13 @@ impl InputBackend for Win32InputBackend {
             return Ok(());
         }
         pressed.keys &= !key.bit();
-        Self::send_single_input(Self::make_key_input(key, true))
+        Self::send_single_input(make_key_input(key, true))
     }
 
     fn release_player_key(&self, key: KeyCode) -> Result<(), String> {
         let mut pressed = self.pressed();
         pressed.keys &= !key.bit();
-        Self::send_single_input(Self::make_key_input(key, true))
+        Self::send_single_input(make_key_input(key, true))
     }
 
     fn mouse_move_relative(&self, dx: i32, dy: i32) -> Result<(), String> {
@@ -180,14 +240,51 @@ impl InputBackend for Win32InputBackend {
         refuse_if_foreground_is_elevated()
     }
 
-    fn set_mouse_move_blocked(&self, blocked: bool) -> Result<(), String> {
-        self.hooks.set_mouse_move_blocked(blocked);
+    fn set_all_input_blocked(&self, blocked: bool) -> Result<(), String> {
+        if blocked {
+            refuse_if_foreground_is_elevated()?;
+        }
+        self.hooks.set_all_input_blocked(blocked);
+        if blocked {
+            // The hook sits on another thread; give it a moment before letting go of the keys,
+            // or a held key would press itself again.
+            std::thread::sleep(std::time::Duration::from_millis(15));
+            self.release_what_the_player_holds();
+        }
         Ok(())
+    }
+
+    fn repeat_key(&self, key: KeyCode) -> Result<(), String> {
+        let pressed = self.pressed();
+        if pressed.keys & key.bit() == 0 {
+            return Ok(());
+        }
+        Self::send_single_input(make_key_input(key, false))
     }
 
     fn set_lmb_release_blocked(&self, blocked: bool) -> Result<(), String> {
         self.hooks.set_lmb_release_blocked(blocked);
         Ok(())
+    }
+
+    fn set_movement_swapped(&self, swapped: bool) -> Result<(), String> {
+        if swapped {
+            refuse_if_foreground_is_elevated()?;
+            // A key held since before the swap would keep pulling the player the old way.
+            for key in [KeyCode::W, KeyCode::A, KeyCode::S, KeyCode::D] {
+                self.release_player_key(key)?;
+            }
+        }
+        self.hooks.set_movement_swapped(swapped);
+        Ok(())
+    }
+
+    fn set_space_watched(&self, watched: bool) {
+        self.hooks.set_space_watched(watched);
+    }
+
+    fn space_presses(&self) -> u32 {
+        self.hooks.space_presses()
     }
 
     fn ensure_cs2_foreground(&self) -> Result<(), String> {
@@ -206,6 +303,31 @@ impl InputBackend for Win32InputBackend {
         show_screamer_overlay(image_path, sound_path)
     }
 
+    fn show_ad_overlay(
+        &self,
+        image_path: Option<PathBuf>,
+        sound_path: Option<PathBuf>,
+        remaining: u32,
+    ) -> Result<Box<dyn OverlayHandle>, String> {
+        show_ad_overlay(image_path, sound_path, remaining)
+    }
+
+    fn show_roach_overlay(&self, seed: u64) -> Result<Box<dyn OverlayHandle>, String> {
+        show_roach_overlay(seed)
+    }
+
+    fn show_keyhole_overlay(&self) -> Result<Box<dyn OverlayHandle>, String> {
+        show_keyhole_overlay()
+    }
+
+    fn show_message_overlay(&self, message: &Message) -> Result<Box<dyn OverlayHandle>, String> {
+        show_message_overlay(message)
+    }
+
+    fn play_footsteps(&self, seed: u64) -> Result<Box<dyn OverlayHandle>, String> {
+        play_footsteps(seed)
+    }
+
     fn release_all(&self) {
         self.hooks.release_all_hooks();
         close_all_overlays();
@@ -215,7 +337,7 @@ impl InputBackend for Win32InputBackend {
         let mut inputs: Vec<INPUT> = KeyCode::ALL
             .into_iter()
             .filter(|key| pressed.keys & key.bit() != 0)
-            .map(|key| Self::make_key_input(key, true))
+            .map(|key| make_key_input(key, true))
             .collect();
         if pressed.left {
             inputs.push(Self::make_mouse_input(0, 0, MOUSEEVENTF_LEFTUP));

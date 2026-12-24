@@ -3,6 +3,7 @@
 mod commands;
 mod controller;
 mod platform;
+mod screamers;
 mod tray;
 mod tunnel;
 mod win32;
@@ -77,6 +78,8 @@ pub fn run() {
             commands::emergency_stop,
             commands::regenerate_password,
             commands::copy_invitation_link,
+            commands::copy_admin_link,
+            commands::regenerate_admin_link,
             commands::block_guest,
             commands::unblock_entry,
             commands::update_effect_config,

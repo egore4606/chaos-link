@@ -1,13 +1,15 @@
 use rand::Rng;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::effects::{all_effect_definitions, definition_for};
+use crate::effects::{all_effect_definitions, clean_message, definition_for};
 use crate::guard::ConnectionGuard;
-use crate::models::{BlockEntry, EffectConfig, EffectId, EffectView, GuestInfo, JournalEntry};
+use crate::models::{
+    BlockEntry, EffectConfig, EffectConfigPatch, EffectId, EffectView, GuestInfo, JournalEntry,
+};
 use crate::{DEFAULT_EXECUTION_LEAD_MS, MAX_CONTROLLERS, MAX_JOURNAL_ENTRIES, MAX_SNAPSHOT_EVENTS};
 
 /// JavaScript `Number.MAX_SAFE_INTEGER`: finite, positive, and round-trips losslessly through JSON.
@@ -29,6 +31,44 @@ pub struct AcceptedTrigger {
     pub duration_ms: u64,
     pub seed: i32,
     pub execute_at: i64,
+    /// What the friend wrote, only for the `message` effect.
+    pub text: Option<String>,
+}
+
+/// What the host can do from a phone.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum AdminCommand {
+    Pause {
+        paused: bool,
+    },
+    Stop,
+    Block {
+        user_id: String,
+        seconds: i32,
+    },
+    Unblock {
+        block_id: String,
+    },
+    Effect {
+        effect_id: EffectId,
+        #[serde(flatten)]
+        patch: EffectConfigPatch,
+    },
+}
+
+/// Something the host should know while playing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HostWarning {
+    /// Windows ignores our key presses.
+    GameIsElevated,
+    /// Nothing can be drawn over the game.
+    ExclusiveFullscreen,
 }
 
 /// Trigger rejection details sent back to the guest.
@@ -47,6 +87,7 @@ struct ConnectedGuest {
     joined_at: i64,
     last_action_at: Option<i64>,
     last_action_effect_id: Option<EffectId>,
+    is_admin: bool,
     tx: mpsc::Sender<OutboundWsMessage>,
 }
 
@@ -63,6 +104,10 @@ struct BlockRecord {
 struct InnerState {
     local_room: String,
     guest_password: String,
+    /// Empty until the app sets one: then nobody can connect as the host.
+    admin_password: String,
+    invitation_url: Option<String>,
+    warning: Option<HostWarning>,
     execution_lead_ms: i64,
     paused: bool,
     effects: BTreeMap<EffectId, EffectConfig>,
@@ -88,6 +133,26 @@ pub struct WsSnapshot {
     pub server_time: i64,
     pub effects: Vec<WsEffect>,
     pub events: Vec<JournalEntry>,
+    /// Only in the copy that goes to the host's phone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub admin: Option<WsAdmin>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WsAdmin {
+    pub effects: Vec<EffectView>,
+    pub blocks: Vec<BlockEntry>,
+    pub invitation_url: Option<String>,
+    pub warning: Option<HostWarning>,
+}
+
+type Target = (mpsc::Sender<OutboundWsMessage>, bool);
+
+/// The same moment for guests and, if the host is connected, for the host.
+struct Snapshots {
+    guests: WsSnapshot,
+    host: Option<WsSnapshot>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -161,6 +226,9 @@ impl RoomCoordinator {
             inner: Mutex::new(InnerState {
                 local_room: local_room.trim().to_ascii_uppercase(),
                 guest_password,
+                admin_password: String::new(),
+                invitation_url: None,
+                warning: None,
                 execution_lead_ms,
                 paused: false,
                 effects,
@@ -194,17 +262,93 @@ impl RoomCoordinator {
         self.lock().guests.len()
     }
 
-    /// Validates guest authentication. Only `controller` role is permitted over the network;
-    /// admin and agent roles are never exposed on the WebSocket server.
+    /// Checks the password for a role. Guests and the host have different ones.
     pub fn can_connect(&self, room: &str, role: &str, token: &str) -> bool {
         let state = self.lock();
-        if !role.eq_ignore_ascii_case("controller") {
-            return false;
-        }
         if !room.trim().eq_ignore_ascii_case(&state.local_room) {
             return false;
         }
-        ConnectionGuard::secret_equals(token, &state.guest_password)
+        match role {
+            _ if role.eq_ignore_ascii_case("controller") => {
+                ConnectionGuard::secret_equals(token, &state.guest_password)
+            }
+            "admin" => {
+                state.admin_password.len() >= 16
+                    && ConnectionGuard::secret_equals(token, &state.admin_password)
+            }
+            _ => false,
+        }
+    }
+
+    /// Sets the host's password and disconnects phones that used the old one.
+    pub fn set_admin_password(&self, password: String, now_ms: i64) {
+        let gone = {
+            let mut state = self.lock();
+            if state.admin_password == password {
+                return;
+            }
+            state.admin_password = password;
+            Self::take_guests(&mut state, |guest| guest.is_admin)
+        };
+        Self::close_all(&gone, 1008, "Password changed");
+        self.refresh(now_ms);
+    }
+
+    /// Tells the host's phone about the invitation and problems on the PC.
+    pub fn set_host_info(
+        &self,
+        invitation_url: Option<String>,
+        warning: Option<HostWarning>,
+        now_ms: i64,
+    ) {
+        {
+            let mut state = self.lock();
+            if state.invitation_url == invitation_url && state.warning == warning {
+                return;
+            }
+            state.invitation_url = invitation_url;
+            state.warning = warning;
+            if !state.guests.values().any(|guest| guest.is_admin) {
+                return;
+            }
+        }
+        self.refresh(now_ms);
+    }
+
+    fn refresh(&self, now_ms: i64) {
+        let (targets, snapshot) = {
+            let state = self.lock();
+            (
+                Self::targets_locked(&state),
+                Self::snapshots_locked(&state, now_ms),
+            )
+        };
+        Self::broadcast(&targets, &snapshot);
+    }
+
+    fn take_guests(
+        state: &mut InnerState,
+        leaves: impl Fn(&ConnectedGuest) -> bool,
+    ) -> Vec<mpsc::Sender<OutboundWsMessage>> {
+        let ids: Vec<String> = state
+            .guests
+            .values()
+            .filter(|guest| leaves(guest))
+            .map(|guest| guest.id.clone())
+            .collect();
+        ids.iter()
+            .filter_map(|id| state.guests.remove(id))
+            .map(|guest| guest.tx)
+            .collect()
+    }
+
+    fn close_all(targets: &[mpsc::Sender<OutboundWsMessage>], code: u16, reason: &str) {
+        for tx in targets {
+            let _ = tx.try_send(OutboundWsMessage::Close {
+                code,
+                reason: reason.to_string(),
+            });
+        }
     }
 
     /// Attempts to register a connected guest. Returns `None` if the room is at capacity (60).
@@ -215,9 +359,21 @@ impl RoomCoordinator {
         tx: mpsc::Sender<OutboundWsMessage>,
         now_ms: i64,
     ) -> Option<String> {
+        self.add_connection(name, address, tx, false, now_ms)
+    }
+
+    /// Registers a guest or the host's phone. The host gets in even if the room is full.
+    pub fn add_connection(
+        &self,
+        name: String,
+        address: Option<String>,
+        tx: mpsc::Sender<OutboundWsMessage>,
+        is_admin: bool,
+        now_ms: i64,
+    ) -> Option<String> {
         let (guest_id, targets, snapshot) = {
             let mut state = self.lock();
-            if state.guests.len() >= MAX_CONTROLLERS {
+            if !is_admin && state.guests.len() >= MAX_CONTROLLERS {
                 return None;
             }
             let id = Uuid::new_v4().simple().to_string();
@@ -230,14 +386,15 @@ impl RoomCoordinator {
                     joined_at: now_ms,
                     last_action_at: None,
                     last_action_effect_id: None,
+                    is_admin,
                     tx,
                 },
             );
-            let snapshot = Self::build_ws_snapshot_locked(&state, now_ms);
-            let targets: Vec<_> = state.guests.values().map(|g| g.tx.clone()).collect();
+            let snapshot = Self::snapshots_locked(&state, now_ms);
+            let targets = Self::targets_locked(&state);
             (id, targets, snapshot)
         };
-        Self::broadcast_json(&targets, &snapshot);
+        Self::broadcast(&targets, &snapshot);
         Some(guest_id)
     }
 
@@ -247,11 +404,11 @@ impl RoomCoordinator {
             if state.guests.remove(guest_id).is_none() {
                 return;
             }
-            let snapshot = Self::build_ws_snapshot_locked(&state, now_ms);
-            let targets: Vec<_> = state.guests.values().map(|g| g.tx.clone()).collect();
+            let snapshot = Self::snapshots_locked(&state, now_ms);
+            let targets = Self::targets_locked(&state);
             (targets, snapshot)
         };
-        Self::broadcast_json(&targets, &snapshot);
+        Self::broadcast(&targets, &snapshot);
     }
 
     /// Atomically checks room/guest/effect constraints and accepts or rejects a trigger.
@@ -259,6 +416,17 @@ impl RoomCoordinator {
         &self,
         guest_id: &str,
         raw_effect_id: &str,
+        now_ms: i64,
+    ) -> Result<AcceptedTrigger, RejectedTrigger> {
+        self.trigger_with_text(guest_id, raw_effect_id, None, now_ms)
+    }
+
+    /// Like [`Self::trigger_by_guest`], with the text for the `message` effect.
+    pub fn trigger_with_text(
+        &self,
+        guest_id: &str,
+        raw_effect_id: &str,
+        raw_text: Option<&str>,
         now_ms: i64,
     ) -> Result<AcceptedTrigger, RejectedTrigger> {
         let Some(effect_id) = EffectId::parse(raw_effect_id) else {
@@ -269,6 +437,19 @@ impl RoomCoordinator {
             });
         };
 
+        let text = match effect_id {
+            EffectId::Message => match raw_text.and_then(clean_message) {
+                Some(text) => Some(text),
+                None => {
+                    return Err(RejectedTrigger {
+                        effect_id: effect_id.as_str().to_string(),
+                        code: "text_required",
+                        message: "Напишите текст",
+                    })
+                }
+            },
+            _ => None,
+        };
         let def = definition_for(effect_id);
         let (accepted, targets, snapshot) = {
             let mut state = self.lock();
@@ -339,7 +520,10 @@ impl RoomCoordinator {
                     timestamp: now_ms,
                     actor: guest.name.clone(),
                     effect_id: effect_id.as_str().to_string(),
-                    effect_label: def.default_label.clone(),
+                    effect_label: match &text {
+                        Some(text) => format!("{}: {text}", def.default_label),
+                        None => def.default_label.clone(),
+                    },
                     status: "sent".to_string(),
                     detail: "Отправлено на игровой ПК".to_string(),
                 },
@@ -351,9 +535,10 @@ impl RoomCoordinator {
                 duration_ms: u64::from(config.duration_seconds) * 1000,
                 seed,
                 execute_at,
+                text,
             };
-            let snapshot = Self::build_ws_snapshot_locked(&state, now_ms);
-            let targets: Vec<_> = state.guests.values().map(|g| g.tx.clone()).collect();
+            let snapshot = Self::snapshots_locked(&state, now_ms);
+            let targets = Self::targets_locked(&state);
             (accepted, targets, snapshot)
         };
 
@@ -364,8 +549,9 @@ impl RoomCoordinator {
             actor: &accepted.actor,
             execute_at: accepted.execute_at,
         };
-        Self::broadcast_json(&targets, &triggered_msg);
-        Self::broadcast_json(&targets, &snapshot);
+        let everybody: Vec<_> = targets.iter().map(|(tx, _)| tx.clone()).collect();
+        Self::broadcast_json(&everybody, &triggered_msg);
+        Self::broadcast(&targets, &snapshot);
         Ok(accepted)
     }
 
@@ -387,11 +573,11 @@ impl RoomCoordinator {
             if status != "executed" {
                 state.active_until.remove(&effect_id);
             }
-            let snapshot = Self::build_ws_snapshot_locked(&state, now_ms);
-            let targets: Vec<_> = state.guests.values().map(|g| g.tx.clone()).collect();
+            let snapshot = Self::snapshots_locked(&state, now_ms);
+            let targets = Self::targets_locked(&state);
             (targets, snapshot)
         };
-        Self::broadcast_json(&targets, &snapshot);
+        Self::broadcast(&targets, &snapshot);
     }
 
     /// Appends a local host/system event to the journal (e.g. test effect, emergency stop).
@@ -399,11 +585,11 @@ impl RoomCoordinator {
         let (targets, snapshot) = {
             let mut state = self.lock();
             Self::push_journal_locked(&mut state, entry);
-            let snapshot = Self::build_ws_snapshot_locked(&state, now_ms);
-            let targets: Vec<_> = state.guests.values().map(|g| g.tx.clone()).collect();
+            let snapshot = Self::snapshots_locked(&state, now_ms);
+            let targets = Self::targets_locked(&state);
             (targets, snapshot)
         };
-        Self::broadcast_json(&targets, &snapshot);
+        Self::broadcast(&targets, &snapshot);
     }
 
     pub fn set_paused(&self, paused: bool, actor: &str, now_ms: i64) {
@@ -433,11 +619,11 @@ impl RoomCoordinator {
                     },
                 },
             );
-            let snapshot = Self::build_ws_snapshot_locked(&state, now_ms);
-            let targets: Vec<_> = state.guests.values().map(|g| g.tx.clone()).collect();
+            let snapshot = Self::snapshots_locked(&state, now_ms);
+            let targets = Self::targets_locked(&state);
             (targets, snapshot)
         };
-        Self::broadcast_json(&targets, &snapshot);
+        Self::broadcast(&targets, &snapshot);
     }
 
     /// Blocks or unblocks a connected guest by name and IP (`/64` for IPv6).
@@ -457,6 +643,9 @@ impl RoomCoordinator {
             let Some(target) = state.guests.get(guest_id).cloned() else {
                 return Err("user_not_found");
             };
+            if target.is_admin {
+                return Err("user_is_admin");
+            }
             let name_key = target.name.to_lowercase();
             let detail = if block_seconds == 0 {
                 state.blocked_names.remove(&name_key);
@@ -507,11 +696,11 @@ impl RoomCoordinator {
                     detail,
                 },
             );
-            let snapshot = Self::build_ws_snapshot_locked(&state, now_ms);
-            let targets: Vec<_> = state.guests.values().map(|g| g.tx.clone()).collect();
+            let snapshot = Self::snapshots_locked(&state, now_ms);
+            let targets = Self::targets_locked(&state);
             (targets, snapshot)
         };
-        Self::broadcast_json(&targets, &snapshot);
+        Self::broadcast(&targets, &snapshot);
         Ok(())
     }
 
@@ -539,11 +728,11 @@ impl RoomCoordinator {
                     detail: "Пользователь разблокирован".to_string(),
                 },
             );
-            let snapshot = Self::build_ws_snapshot_locked(&state, now_ms);
-            let targets: Vec<_> = state.guests.values().map(|g| g.tx.clone()).collect();
+            let snapshot = Self::snapshots_locked(&state, now_ms);
+            let targets = Self::targets_locked(&state);
             (targets, snapshot)
         };
-        Self::broadcast_json(&targets, &snapshot);
+        Self::broadcast(&targets, &snapshot);
         true
     }
 
@@ -551,60 +740,47 @@ impl RoomCoordinator {
         let (targets, snapshot) = {
             let mut state = self.lock();
             state.effects.insert(effect_id, config);
-            let snapshot = Self::build_ws_snapshot_locked(&state, now_ms);
-            let targets: Vec<_> = state.guests.values().map(|g| g.tx.clone()).collect();
+            let snapshot = Self::snapshots_locked(&state, now_ms);
+            let targets = Self::targets_locked(&state);
             (targets, snapshot)
         };
-        Self::broadcast_json(&targets, &snapshot);
+        Self::broadcast(&targets, &snapshot);
     }
 
     pub fn sync_all_effects(&self, effects: BTreeMap<EffectId, EffectConfig>, now_ms: i64) {
         let (targets, snapshot) = {
             let mut state = self.lock();
             state.effects = effects;
-            let snapshot = Self::build_ws_snapshot_locked(&state, now_ms);
-            let targets: Vec<_> = state.guests.values().map(|g| g.tx.clone()).collect();
+            let snapshot = Self::snapshots_locked(&state, now_ms);
+            let targets = Self::targets_locked(&state);
             (targets, snapshot)
         };
-        Self::broadcast_json(&targets, &snapshot);
+        Self::broadcast(&targets, &snapshot);
     }
 
-    /// Replaces the guest password and immediately disconnects every connected guest
-    /// with WebSocket close code 1008 ("Password changed").
+    /// Replaces the guest password and immediately disconnects every guest with WebSocket close
+    /// code 1008 ("Password changed"). The host's phone stays.
     pub fn change_guest_password(&self, new_password: String) {
-        let targets = {
+        let gone = {
             let mut state = self.lock();
             if new_password.len() < 4 || state.guest_password == new_password {
                 return;
             }
             state.guest_password = new_password;
-            let targets: Vec<_> = state.guests.values().map(|g| g.tx.clone()).collect();
-            state.guests.clear();
-            targets
+            Self::take_guests(&mut state, |guest| !guest.is_admin)
         };
-        for tx in targets {
-            let _ = tx.try_send(OutboundWsMessage::Close {
-                code: 1008,
-                reason: "Password changed".to_string(),
-            });
-        }
+        Self::close_all(&gone, 1008, "Password changed");
+        self.refresh(now_unix_ms());
     }
 
     /// Disconnects all guests cleanly when the room stops.
     pub fn disconnect_all(&self, reason: &str) {
-        let targets = {
+        let gone = {
             let mut state = self.lock();
             state.active_until.clear();
-            let targets: Vec<_> = state.guests.values().map(|g| g.tx.clone()).collect();
-            state.guests.clear();
-            targets
+            Self::take_guests(&mut state, |_| true)
         };
-        for tx in targets {
-            let _ = tx.try_send(OutboundWsMessage::Close {
-                code: 1001,
-                reason: reason.to_string(),
-            });
-        }
+        Self::close_all(&gone, 1001, reason);
     }
 
     pub fn update_local_room(&self, local_room: String) {
@@ -617,7 +793,7 @@ impl RoomCoordinator {
 
     pub fn ws_snapshot(&self, now_ms: i64) -> WsSnapshot {
         let state = self.lock();
-        Self::build_ws_snapshot_locked(&state, now_ms)
+        Self::build_ws_snapshot_locked(&state, now_ms, None)
     }
 
     pub fn guests_view(&self, now_ms: i64) -> Vec<GuestInfo> {
@@ -641,6 +817,7 @@ impl RoomCoordinator {
                     last_action_effect_id: guest.last_action_effect_id,
                     blocked_until,
                     blocked_permanently,
+                    is_admin: guest.is_admin,
                 }
             })
             .collect();
@@ -653,9 +830,14 @@ impl RoomCoordinator {
         state
             .block_records
             .retain(|rec| rec.until == PERMANENT_BLOCK_UNTIL || rec.until > now_ms);
+        Self::blocks_locked(&state, now_ms)
+    }
+
+    fn blocks_locked(state: &InnerState, now_ms: i64) -> Vec<BlockEntry> {
         state
             .block_records
             .iter()
+            .filter(|rec| rec.until == PERMANENT_BLOCK_UNTIL || rec.until > now_ms)
             .map(|rec| BlockEntry {
                 id: rec.id.clone(),
                 name: rec.name.clone(),
@@ -667,7 +849,10 @@ impl RoomCoordinator {
     }
 
     pub fn effects_view(&self, now_ms: i64) -> Vec<EffectView> {
-        let state = self.lock();
+        Self::effects_locked(&self.lock(), now_ms)
+    }
+
+    fn effects_locked(state: &InnerState, now_ms: i64) -> Vec<EffectView> {
         all_effect_definitions()
             .into_iter()
             .map(|def| {
@@ -706,6 +891,10 @@ impl RoomCoordinator {
     }
 
     fn blocked_until_locked(state: &InnerState, guest: &ConnectedGuest) -> i64 {
+        // A friend in the same home has the same address.
+        if guest.is_admin {
+            return 0;
+        }
         let by_name = state
             .blocked_names
             .get(&guest.name.to_lowercase())
@@ -726,7 +915,49 @@ impl RoomCoordinator {
         }
     }
 
-    fn build_ws_snapshot_locked(state: &InnerState, now_ms: i64) -> WsSnapshot {
+    fn targets_locked(state: &InnerState) -> Vec<Target> {
+        state
+            .guests
+            .values()
+            .map(|guest| (guest.tx.clone(), guest.is_admin))
+            .collect()
+    }
+
+    fn snapshots_locked(state: &InnerState, now_ms: i64) -> Snapshots {
+        let host = state.guests.values().any(|guest| guest.is_admin).then(|| {
+            let admin = WsAdmin {
+                effects: Self::effects_locked(state, now_ms),
+                blocks: Self::blocks_locked(state, now_ms),
+                invitation_url: state.invitation_url.clone(),
+                warning: state.warning,
+            };
+            Self::build_ws_snapshot_locked(state, now_ms, Some(admin))
+        });
+        Snapshots {
+            guests: Self::build_ws_snapshot_locked(state, now_ms, None),
+            host,
+        }
+    }
+
+    fn broadcast(targets: &[Target], snapshots: &Snapshots) {
+        let pick = |admin: bool| -> Vec<_> {
+            targets
+                .iter()
+                .filter(|(_, is_admin)| *is_admin == admin)
+                .map(|(tx, _)| tx.clone())
+                .collect()
+        };
+        Self::broadcast_json(&pick(false), &snapshots.guests);
+        if let Some(host) = &snapshots.host {
+            Self::broadcast_json(&pick(true), host);
+        }
+    }
+
+    fn build_ws_snapshot_locked(
+        state: &InnerState,
+        now_ms: i64,
+        admin: Option<WsAdmin>,
+    ) -> WsSnapshot {
         let mut controllers: Vec<WsController> = state
             .guests
             .values()
@@ -741,7 +972,11 @@ impl RoomCoordinator {
                 WsController {
                     id: guest.id.clone(),
                     name: guest.name.clone(),
-                    role: "controller",
+                    role: if guest.is_admin {
+                        "admin"
+                    } else {
+                        "controller"
+                    },
                     blocked_until,
                     blocked_permanently,
                 }
@@ -792,6 +1027,7 @@ impl RoomCoordinator {
             server_time: now_ms,
             effects,
             events,
+            admin,
         }
     }
 

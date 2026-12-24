@@ -149,6 +149,7 @@ for (const [width, height] of [[760, 560], [1040, 740], [1600, 1000]]) for (cons
     for (const scenario of scenarios) { await app.show(scenario); await app.page.waitForTimeout(60); await check(scenario) }
     await app.show('paused')
     await app.show('online')
+    await app.page.getByRole('button', { name: /телефона|phone/ }).click(); await check('phone'); await app.page.keyboard.press('Escape')
     for (const i of [1, 2, 3]) { await app.page.getByRole('tab').nth(i).click(); await check(`tab ${i}`) }
     await app.page.getByRole('tab').nth(1).click()
     for (const key of await app.page.locator('.key').all()) { await key.click(); await check(await key.innerText()) }

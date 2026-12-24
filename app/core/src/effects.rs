@@ -104,6 +104,17 @@ impl KeyCode {
         }
     }
 
+    /// The movement key that points the other way; other keys have none.
+    pub fn opposite(self) -> Option<Self> {
+        match self {
+            KeyCode::W => Some(KeyCode::S),
+            KeyCode::S => Some(KeyCode::W),
+            KeyCode::A => Some(KeyCode::D),
+            KeyCode::D => Some(KeyCode::A),
+            _ => None,
+        }
+    }
+
     pub fn bit(self) -> u64 {
         1u64 << (self as u8)
     }
@@ -115,9 +126,40 @@ pub enum MouseButton {
     Right,
 }
 
+/// Longest text a friend can put on the player's screen.
+pub const MESSAGE_MAX_CHARS: usize = 80;
+
+/// What a friend wrote and who it was.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub text: String,
+    pub author: String,
+}
+
+/// One line without control or direction characters, cut to the limit. `None` if nothing is left.
+pub fn clean_message(raw: &str) -> Option<String> {
+    let visible: String = raw
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+        })
+        .collect();
+    let line = visible
+        .split(' ')
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>();
+    let text: String = line.join(" ").chars().take(MESSAGE_MAX_CHARS).collect();
+    let text = text.trim().to_string();
+    (!text.is_empty()).then_some(text)
+}
+
 /// Handle to an active topmost overlay window. Dropping it closes the overlay.
 pub trait OverlayHandle: Send {
     fn close(self: Box<Self>);
+    /// How many more times the player has to press Space to get rid of the ad.
+    fn set_remaining(&self, _presses: u32) {}
 }
 
 /// Platform abstraction for keyboard/mouse synthesis, hooks, and overlays.
@@ -135,8 +177,18 @@ pub trait InputBackend: Send + Sync {
     fn mouse_down(&self, button: MouseButton) -> Result<(), String>;
     fn mouse_up(&self, button: MouseButton) -> Result<(), String>;
     fn apply_blocked_key_mask(&self, mask: u64) -> Result<(), String>;
-    fn set_mouse_move_blocked(&self, blocked: bool) -> Result<(), String>;
     fn set_lmb_release_blocked(&self, blocked: bool) -> Result<(), String>;
+    /// Lets go of everything the player holds and ignores the keyboard and the mouse, except the
+    /// emergency hotkey.
+    fn set_all_input_blocked(&self, blocked: bool) -> Result<(), String>;
+    /// Presses a held key again, the way a real keyboard does, in case the game missed it.
+    fn repeat_key(&self, key: KeyCode) -> Result<(), String>;
+    /// Makes W act as S and A as D, and the other way round, for keys the player presses.
+    fn set_movement_swapped(&self, swapped: bool) -> Result<(), String>;
+    /// Counts how often the player presses Space, without taking the key away from the game.
+    fn set_space_watched(&self, watched: bool);
+    /// All presses counted so far. Only the difference between two calls means anything.
+    fn space_presses(&self) -> u32;
     fn ensure_cs2_foreground(&self) -> Result<(), String>;
     fn show_flash_overlay(&self) -> Result<Box<dyn OverlayHandle>, String>;
     fn show_screamer_overlay(
@@ -144,10 +196,23 @@ pub trait InputBackend: Send + Sync {
         image_path: Option<PathBuf>,
         sound_path: Option<PathBuf>,
     ) -> Result<Box<dyn OverlayHandle>, String>;
+    /// A banner in the middle of the screen. Without files it shows the built-in parody.
+    fn show_ad_overlay(
+        &self,
+        image_path: Option<PathBuf>,
+        sound_path: Option<PathBuf>,
+        remaining: u32,
+    ) -> Result<Box<dyn OverlayHandle>, String>;
+    fn show_roach_overlay(&self, seed: u64) -> Result<Box<dyn OverlayHandle>, String>;
+    /// Everything is black except a keyhole around the crosshair.
+    fn show_keyhole_overlay(&self) -> Result<Box<dyn OverlayHandle>, String>;
+    fn show_message_overlay(&self, message: &Message) -> Result<Box<dyn OverlayHandle>, String>;
+    /// Somebody walks behind the player. Dropping the handle stops the sound.
+    fn play_footsteps(&self, seed: u64) -> Result<Box<dyn OverlayHandle>, String>;
     fn release_all(&self);
 }
 
-/// Static definitions of all 11 Chaos Link effects (matching the website catalogue and defaults).
+/// Static definitions of all Chaos Link effects (matching the website catalogue and defaults).
 pub fn all_effect_definitions() -> Vec<EffectDefinition> {
     vec![
         EffectDefinition {
@@ -271,6 +336,72 @@ pub fn all_effect_definitions() -> Vec<EffectDefinition> {
             min_duration_seconds: 1,
             max_duration_seconds: 30,
         },
+        EffectDefinition {
+            id: EffectId::SwapWasd,
+            default_label: "Пьяные ноги".to_string(),
+            category: "Управление".to_string(),
+            icon: "shuffle".to_string(),
+            default_cooldown_seconds: 75,
+            default_duration_seconds: 10,
+            supports_duration: true,
+            min_duration_seconds: 1,
+            max_duration_seconds: 60,
+        },
+        EffectDefinition {
+            id: EffectId::Roach,
+            default_label: "Таракан".to_string(),
+            category: "Экран и звук".to_string(),
+            icon: "bug".to_string(),
+            default_cooldown_seconds: 75,
+            default_duration_seconds: 12,
+            supports_duration: true,
+            min_duration_seconds: 3,
+            max_duration_seconds: 60,
+        },
+        EffectDefinition {
+            id: EffectId::FakeAd,
+            default_label: "Реклама".to_string(),
+            category: "Экран и звук".to_string(),
+            icon: "megaphone".to_string(),
+            default_cooldown_seconds: 90,
+            default_duration_seconds: 12,
+            supports_duration: true,
+            min_duration_seconds: 3,
+            max_duration_seconds: 30,
+        },
+        EffectDefinition {
+            id: EffectId::Keyhole,
+            default_label: "Замочная скважина".to_string(),
+            category: "Экран и звук".to_string(),
+            icon: "key-round".to_string(),
+            default_cooldown_seconds: 75,
+            default_duration_seconds: 8,
+            supports_duration: true,
+            min_duration_seconds: 2,
+            max_duration_seconds: 30,
+        },
+        EffectDefinition {
+            id: EffectId::Footsteps,
+            default_label: "Шаги за спиной".to_string(),
+            category: "Экран и звук".to_string(),
+            icon: "footprints".to_string(),
+            default_cooldown_seconds: 60,
+            default_duration_seconds: 7,
+            supports_duration: true,
+            min_duration_seconds: 3,
+            max_duration_seconds: 20,
+        },
+        EffectDefinition {
+            id: EffectId::Message,
+            default_label: "Послание".to_string(),
+            category: "Экран и звук".to_string(),
+            icon: "message-square".to_string(),
+            default_cooldown_seconds: 45,
+            default_duration_seconds: 5,
+            supports_duration: true,
+            min_duration_seconds: 2,
+            max_duration_seconds: 15,
+        },
     ]
 }
 
@@ -336,6 +467,15 @@ fn list_media_files(dir: &Path, extensions: &[&str]) -> Vec<PathBuf> {
     files
 }
 
+/// Picks a picture and a sound for the ad from one folder. Files that share a name belong together.
+/// A sound alone is not enough: the built-in ad has a voice of its own.
+pub fn choose_ad_media(dir: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
+    if list_media_files(dir, IMAGE_EXTENSIONS).is_empty() {
+        return (None, None);
+    }
+    choose_screamer_media(dir, dir)
+}
+
 /// Counts valid user screamer images and sounds in the configured directories.
 pub fn count_screamer_media(images_dir: &Path, sounds_dir: &Path) -> (usize, usize) {
     let images = list_media_files(images_dir, IMAGE_EXTENSIONS);
@@ -381,8 +521,10 @@ struct ActiveHolds {
     key_blocks: HashMap<KeyCode, u32>,
     held_keys: HashMap<KeyCode, u32>,
     held_mouse: HashMap<MouseButton, u32>,
-    mouse_move_blocks: u32,
     lmb_release_blocks: u32,
+    movement_swaps: u32,
+    input_blocks: u32,
+    space_watches: u32,
 }
 
 impl ActiveHolds {
@@ -409,10 +551,15 @@ pub struct EffectTimings {
     pub grenade_crouch_ms: u64,
     pub grenade_throw_hold_ms: u64,
     pub grenade_after_throw_ms: u64,
-    /// How long the player still cannot walk after the grenade has left the hand.
+    /// How long the player still cannot do anything after the grenade has left the hand.
     pub grenade_freeze_ms: u64,
+    pub key_repeat_ms: u64,
+    pub ad_poll_ms: u64,
     pub watchdog_margin_ms: u64,
 }
+
+/// Presses of Space that close the ad early.
+pub const AD_CLOSE_PRESSES: u32 = 5;
 
 impl Default for EffectTimings {
     fn default() -> Self {
@@ -427,6 +574,8 @@ impl Default for EffectTimings {
             grenade_throw_hold_ms: 140,
             grenade_after_throw_ms: 150,
             grenade_freeze_ms: 2_000,
+            key_repeat_ms: 300,
+            ad_poll_ms: 40,
             watchdog_margin_ms: WATCHDOG_MARGIN_MS,
         }
     }
@@ -447,6 +596,7 @@ pub struct EffectEngine {
     cancel_epoch: Arc<AtomicU64>,
     cancel_notify: Arc<Notify>,
     timings: EffectTimings,
+    ads_dir: PathBuf,
 }
 
 impl EffectEngine {
@@ -461,7 +611,14 @@ impl EffectEngine {
             cancel_epoch: Arc::new(AtomicU64::new(0)),
             cancel_notify: Arc::new(Notify::new()),
             timings,
+            ads_dir: PathBuf::new(),
         }
+    }
+
+    /// Folder with the player's own ads.
+    pub fn with_ads_dir(mut self, dir: PathBuf) -> Self {
+        self.ads_dir = dir;
+        self
     }
 
     pub fn current_epoch(&self) -> u64 {
@@ -480,8 +637,10 @@ impl EffectEngine {
             holds.key_blocks.clear();
             holds.held_keys.clear();
             holds.held_mouse.clear();
-            holds.mouse_move_blocks = 0;
             holds.lmb_release_blocks = 0;
+            holds.movement_swaps = 0;
+            holds.input_blocks = 0;
+            holds.space_watches = 0;
         }
         self.backend.release_all();
     }
@@ -495,6 +654,30 @@ impl EffectEngine {
         screamer_images_dir: &Path,
         screamer_sounds_dir: &Path,
         epoch_at_start: u64,
+    ) -> EffectExecutionOutcome {
+        self.execute_with(
+            effect_id,
+            duration_ms,
+            seed,
+            screamer_images_dir,
+            screamer_sounds_dir,
+            epoch_at_start,
+            None,
+        )
+        .await
+    }
+
+    /// Like [`Self::execute`], with what a friend wrote for the `message` effect.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn execute_with(
+        &self,
+        effect_id: EffectId,
+        duration_ms: u64,
+        seed: i32,
+        screamer_images_dir: &Path,
+        screamer_sounds_dir: &Path,
+        epoch_at_start: u64,
+        message: Option<&Message>,
     ) -> EffectExecutionOutcome {
         if self.cancel_epoch.load(Ordering::SeqCst) != epoch_at_start {
             return EffectExecutionOutcome {
@@ -533,6 +716,7 @@ impl EffectEngine {
                 epoch_at_start,
                 &local_cancel,
                 &local_notify,
+                message,
             )
             .await;
 
@@ -556,8 +740,14 @@ impl EffectEngine {
             EffectId::HoldCtrl
             | EffectId::BlockWasd
             | EffectId::BlockLmb
+            | EffectId::SwapWasd
             | EffectId::Flash
-            | EffectId::Screamer => {
+            | EffectId::Screamer
+            | EffectId::Roach
+            | EffectId::FakeAd
+            | EffectId::Keyhole
+            | EffectId::Footsteps
+            | EffectId::Message => {
                 let effective = duration_ms.max(self.timings.min_timed_ms);
                 Some(Duration::from_millis(effective.saturating_add(margin)))
             }
@@ -623,6 +813,7 @@ impl EffectEngine {
         epoch_at_start: u64,
         local_cancel: &AtomicBool,
         local_notify: &Notify,
+        message: Option<&Message>,
     ) -> Result<(), String> {
         match effect_id {
             EffectId::Knife => {
@@ -676,9 +867,20 @@ impl EffectEngine {
             }
             EffectId::HoldCtrl => {
                 let effective = duration_ms.max(self.timings.min_timed_ms);
+                // The player's own Ctrl is ignored meanwhile: letting go of it would stand them up.
+                let _block = self.acquire_key_block(&[KeyCode::LCtrl])?;
                 let _hold = self.acquire_key_hold(KeyCode::LCtrl)?;
-                self.sleep_interruptible(effective, epoch_at_start, local_cancel, local_notify)
-                    .await
+                let ends = tokio::time::Instant::now() + Duration::from_millis(effective);
+                loop {
+                    let left = ends.saturating_duration_since(tokio::time::Instant::now());
+                    if left.is_zero() {
+                        return Ok(());
+                    }
+                    let pause = (left.as_millis() as u64).clamp(1, self.timings.key_repeat_ms);
+                    self.sleep_interruptible(pause, epoch_at_start, local_cancel, local_notify)
+                        .await?;
+                    let _ = self.backend.repeat_key(KeyCode::LCtrl);
+                }
             }
             EffectId::BlockWasd => {
                 let effective = duration_ms.max(self.timings.min_timed_ms);
@@ -695,28 +897,8 @@ impl EffectEngine {
                     .await
             }
             EffectId::GrenadeFeet => {
-                // 1. Stop the player before anything else; they may walk again only after the
-                // explosion. Weapon keys are blocked too, or the grenade could be put away.
-                let _movement_block = self.acquire_key_block(&[
-                    KeyCode::W,
-                    KeyCode::A,
-                    KeyCode::S,
-                    KeyCode::D,
-                    KeyCode::Space,
-                    KeyCode::LShift,
-                    KeyCode::RShift,
-                ])?;
-                let weapon_block = self.acquire_key_block(&[
-                    KeyCode::Q,
-                    KeyCode::E,
-                    KeyCode::R,
-                    KeyCode::G,
-                    KeyCode::Num1,
-                    KeyCode::Num2,
-                    KeyCode::Num3,
-                    KeyCode::Num4,
-                    KeyCode::Num5,
-                ])?;
+                // 1. The player can only watch, from the first moment until after the explosion.
+                let _input_block = self.acquire_input_block()?;
 
                 // 2. Equip grenade ('4') and wait for the CS2 equip animation.
                 {
@@ -737,9 +919,7 @@ impl EffectEngine {
                 )
                 .await?;
 
-                // 3. Take the mouse as well and look straight down.
-                let mouse_block = self.acquire_mouse_move_block()?;
-
+                // 3. Look straight down.
                 for _ in 0..4 {
                     self.backend.mouse_move_relative(0, 2200)?;
                     self.sleep_interruptible(
@@ -787,10 +967,8 @@ impl EffectEngine {
                 )
                 .await?;
 
-                // 5. The player may look around and take a weapon, but still cannot walk away.
+                // 5. The grenade is on its way. Stand up and wait for it.
                 drop(ctrl_hold);
-                drop(mouse_block);
-                drop(weapon_block);
                 self.sleep_interruptible(
                     self.timings
                         .grenade_freeze_ms
@@ -814,6 +992,77 @@ impl EffectEngine {
                     choose_screamer_media(screamer_images_dir, screamer_sounds_dir);
                 let overlay = self.backend.show_screamer_overlay(image, sound)?;
                 let _guard = OverlayGuard(Some(overlay));
+                self.sleep_interruptible(effective, epoch_at_start, local_cancel, local_notify)
+                    .await
+            }
+            EffectId::SwapWasd => {
+                let effective = duration_ms.max(self.timings.min_timed_ms);
+                let _swap = self.acquire_movement_swap()?;
+                self.sleep_interruptible(effective, epoch_at_start, local_cancel, local_notify)
+                    .await
+            }
+            EffectId::Roach => {
+                let effective = duration_ms.max(self.timings.min_timed_ms);
+                let overlay = self
+                    .backend
+                    .show_roach_overlay(u64::from(seed.unsigned_abs()))?;
+                let _guard = OverlayGuard(Some(overlay));
+                self.sleep_interruptible(effective, epoch_at_start, local_cancel, local_notify)
+                    .await
+            }
+            EffectId::FakeAd => {
+                let effective = duration_ms.max(self.timings.min_timed_ms);
+                let (image, sound) = choose_ad_media(&self.ads_dir);
+                let _watch = self.acquire_space_watch();
+                let before = self.backend.space_presses();
+                let guard = OverlayGuard(Some(self.backend.show_ad_overlay(
+                    image,
+                    sound,
+                    AD_CLOSE_PRESSES,
+                )?));
+                let ends = tokio::time::Instant::now() + Duration::from_millis(effective);
+                let mut shown = AD_CLOSE_PRESSES;
+                while tokio::time::Instant::now() < ends {
+                    self.sleep_interruptible(
+                        self.timings.ad_poll_ms,
+                        epoch_at_start,
+                        local_cancel,
+                        local_notify,
+                    )
+                    .await?;
+                    let pressed = self.backend.space_presses().wrapping_sub(before);
+                    let remaining = AD_CLOSE_PRESSES.saturating_sub(pressed);
+                    if remaining == 0 {
+                        break;
+                    }
+                    if remaining != shown {
+                        shown = remaining;
+                        if let Some(overlay) = &guard.0 {
+                            overlay.set_remaining(remaining);
+                        }
+                    }
+                }
+                Ok(())
+            }
+            EffectId::Keyhole => {
+                let effective = duration_ms.max(self.timings.min_timed_ms);
+                let _guard = OverlayGuard(Some(self.backend.show_keyhole_overlay()?));
+                self.sleep_interruptible(effective, epoch_at_start, local_cancel, local_notify)
+                    .await
+            }
+            EffectId::Footsteps => {
+                let effective = duration_ms.max(self.timings.min_timed_ms);
+                let sound = self
+                    .backend
+                    .play_footsteps(u64::from(seed.unsigned_abs()))?;
+                let _guard = OverlayGuard(Some(sound));
+                self.sleep_interruptible(effective, epoch_at_start, local_cancel, local_notify)
+                    .await
+            }
+            EffectId::Message => {
+                let effective = duration_ms.max(self.timings.min_timed_ms);
+                let message = message.ok_or("Нет текста")?;
+                let _guard = OverlayGuard(Some(self.backend.show_message_overlay(message)?));
                 self.sleep_interruptible(effective, epoch_at_start, local_cancel, local_notify)
                     .await
             }
@@ -907,30 +1156,38 @@ impl EffectEngine {
         })
     }
 
-    fn acquire_mouse_move_block(&self) -> Result<MouseMoveBlockGuard, String> {
-        {
-            let mut holds = match self.holds.lock() {
-                Ok(g) => g,
-                Err(p) => p.into_inner(),
-            };
-            holds.mouse_move_blocks += 1;
-        }
-        if let Err(err) = self.backend.set_mouse_move_blocked(true) {
-            let still = {
-                let mut holds = match self.holds.lock() {
-                    Ok(g) => g,
-                    Err(p) => p.into_inner(),
-                };
-                holds.mouse_move_blocks = holds.mouse_move_blocks.saturating_sub(1);
-                holds.mouse_move_blocks > 0
-            };
-            let _ = self.backend.set_mouse_move_blocked(still);
-            return Err(err);
-        }
-        Ok(MouseMoveBlockGuard {
+    fn acquire_input_block(&self) -> Result<InputBlockGuard, String> {
+        self.holds().input_blocks += 1;
+        let guard = InputBlockGuard {
             holds: Arc::clone(&self.holds),
             backend: Arc::clone(&self.backend),
-        })
+        };
+        self.backend.set_all_input_blocked(true)?;
+        Ok(guard)
+    }
+
+    fn holds(&self) -> std::sync::MutexGuard<'_, ActiveHolds> {
+        self.holds.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn acquire_movement_swap(&self) -> Result<MovementSwapGuard, String> {
+        self.holds().movement_swaps += 1;
+        // The guard undoes the count and the swap if the backend refuses.
+        let guard = MovementSwapGuard {
+            holds: Arc::clone(&self.holds),
+            backend: Arc::clone(&self.backend),
+        };
+        self.backend.set_movement_swapped(true)?;
+        Ok(guard)
+    }
+
+    fn acquire_space_watch(&self) -> SpaceWatchGuard {
+        self.holds().space_watches += 1;
+        self.backend.set_space_watched(true);
+        SpaceWatchGuard {
+            holds: Arc::clone(&self.holds),
+            backend: Arc::clone(&self.backend),
+        }
     }
 
     fn acquire_lmb_release_block(&self) -> Result<LmbReleaseBlockGuard, String> {
@@ -1064,23 +1321,20 @@ impl Drop for KeyBlockGuard {
     }
 }
 
-struct MouseMoveBlockGuard {
+struct InputBlockGuard {
     holds: Arc<Mutex<ActiveHolds>>,
     backend: Arc<dyn InputBackend>,
 }
 
-impl Drop for MouseMoveBlockGuard {
+impl Drop for InputBlockGuard {
     fn drop(&mut self) {
-        let still_blocked = {
-            let mut holds = match self.holds.lock() {
-                Ok(g) => g,
-                Err(p) => p.into_inner(),
-            };
-            holds.mouse_move_blocks = holds.mouse_move_blocks.saturating_sub(1);
-            holds.mouse_move_blocks > 0
+        let still = {
+            let mut holds = self.holds.lock().unwrap_or_else(|e| e.into_inner());
+            holds.input_blocks = holds.input_blocks.saturating_sub(1);
+            holds.input_blocks > 0
         };
-        if !still_blocked {
-            let _ = self.backend.set_mouse_move_blocked(false);
+        if !still {
+            let _ = self.backend.set_all_input_blocked(false);
         }
     }
 }
@@ -1102,6 +1356,42 @@ impl Drop for LmbReleaseBlockGuard {
         };
         if !still_blocked {
             let _ = self.backend.set_lmb_release_blocked(false);
+        }
+    }
+}
+
+struct MovementSwapGuard {
+    holds: Arc<Mutex<ActiveHolds>>,
+    backend: Arc<dyn InputBackend>,
+}
+
+impl Drop for MovementSwapGuard {
+    fn drop(&mut self) {
+        let still = {
+            let mut holds = self.holds.lock().unwrap_or_else(|e| e.into_inner());
+            holds.movement_swaps = holds.movement_swaps.saturating_sub(1);
+            holds.movement_swaps > 0
+        };
+        if !still {
+            let _ = self.backend.set_movement_swapped(false);
+        }
+    }
+}
+
+struct SpaceWatchGuard {
+    holds: Arc<Mutex<ActiveHolds>>,
+    backend: Arc<dyn InputBackend>,
+}
+
+impl Drop for SpaceWatchGuard {
+    fn drop(&mut self) {
+        let still = {
+            let mut holds = self.holds.lock().unwrap_or_else(|e| e.into_inner());
+            holds.space_watches = holds.space_watches.saturating_sub(1);
+            holds.space_watches > 0
+        };
+        if !still {
+            self.backend.set_space_watched(false);
         }
     }
 }

@@ -14,6 +14,22 @@ The program itself is built with Tauri (MIT or Apache License 2.0), React (MIT)
 and other open-source libraries listed in `app/Cargo.lock` and
 `app/ui/package-lock.json` of the source repository.
 
+## Pictures and sounds
+
+Drawn for Chaos Link: the ad, the cockroach, and the starter jumpscares `bobr`, `kotik` and `anketa`.
+The voice in the ad is spoken by espeak-ng.
+
+Public domain (CC0) from https://opengameart.org: the footsteps and parts of the jumpscare sounds.
+
+**Not freely licensed.** These starter jumpscares were taken from the web for a private project among
+friends. They belong to their authors, are not covered by the licence of Chaos Link, and must be replaced
+before the program is sold, carries ads or is promoted to a wide audience:
+
+- `freddy`, `foxy`: animations from Five Nights at Freddy's, copyright Scott Cawthon, by way of the
+  Five Nights at Freddy's Wiki (https://freddy-fazbears-pizza.fandom.com)
+- `mokryi-kot`, `goomba`: animations from https://tenor.com; Goomba is a character of Nintendo
+- meme and game sounds in these and other jumpscares: https://www.myinstants.com
+
 ## Fonts
 
 - **Onest**: Copyright 2021 The Onest Project Authors (https://github.com/simpals/onest)

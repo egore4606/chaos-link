@@ -18,12 +18,13 @@ export interface Dictionary {
   }
   room: {
     open: string; retry: string; close: string; closing: string; pause: string; resume: string; code: string; password: string
-    copy: string; copied: string; copyNote: string; newPassword: string; newPasswordTitle: string; newPasswordText: string; steps: Pair[]
+    copy: string; copied: string; copyNote: string; newPassword: string; newPasswordTitle: string; phone: string; phoneTitle: string; phoneText: string
+    phoneCopy: string; phoneChange: string; phoneClose: string; newPasswordText: string; steps: Pair[]
   }
   errors: Record<string, Pair> & { unknown: Pair }
   guests: {
     title: string; empty: string; idle: string; last(effect: string, ago: string): string; mute: string; block: string
-    unblock: string; blockedFor(time: string): string; blocked: string; gone: string
+    unblock: string; blockedFor(time: string): string; blocked: string; gone: string; you: string; youNote: string
   }
   feed: string
   groups: Record<'move' | 'weapon' | 'screen', string>
@@ -32,12 +33,13 @@ export interface Dictionary {
     wait(time: string): string; active: string; allowed: string; cooldown: string; duration: string; test: string; testHint: string
     testing(n: number): string; testCancel: string; scene: string; less: string; more: string; images(n: number): string
     sounds(n: number): string; imagesNote: string; soundsNote: string; noMedia: string; openFolder: string; chooseFolder: string
+    ownAd: string; ownAdNote: string
   }
   journal: {
     title: string; note: string; clear: string; empty: string; you: string; test: string; hotkey: string; paused: string
     resumed: string; blockedForever(name: string): string; blockedFor(name: string, time: string): string; unblocked(name: string): string
     sent: string; done: string; failed: string
-    reasons: Record<'cancelled' | 'noGame' | 'noFocus' | 'elevated' | 'timeout' | 'refused', string>
+    reasons: Record<'cancelled' | 'noGame' | 'noFocus' | 'elevated' | 'fullscreen' | 'timeout' | 'refused', string>
   }
   settings: {
     launch: string; startWithWindows: string; startWithWindowsNote: string; autoStartRoom: string; autoStartRoomNote: string
@@ -48,7 +50,7 @@ export interface Dictionary {
     deleteConfirm: string; version(v: string): string
   }
   notices: {
-    elevated: string; elevatedOther: string; elevatedText: string; restart: string; hotkey: string; hotkeyText(keys: string): string
+    elevated: string; elevatedOther: string; elevatedText: string; fullscreen: string; fullscreenText: string; restart: string; hotkey: string; hotkeyText(keys: string): string
     chooseHotkey: string; corrupt: string; corruptText(files: string): string; update(v: string): string; updateText: string
     download: string; migration: string; migrationText(images: number, sounds: number): string; migrate: string; migrateOnly: string
     skip: string; migrating: string; migrated: string; migrationFailed: string
@@ -113,6 +115,12 @@ export const en: Dictionary = {
     copy: 'Copy the link',
     copied: 'Copied',
     copyNote: 'The link already contains the code and the password. Friends only enter a name.',
+    phone: 'Control from your phone',
+    phoneTitle: 'Your phone as a remote',
+    phoneText: 'Point the camera at the code. The room opens with the host’s rights: pause, blocks and button settings without leaving the game. Do not show this code to friends.',
+    phoneCopy: 'Copy the link',
+    phoneChange: 'Make a new one',
+    phoneClose: 'Done',
     newPassword: 'New password',
     newPasswordTitle: 'Change the password?',
     newPasswordText: 'The old link stops working and everyone in the room is disconnected. You will have to send the new one.',
@@ -142,28 +150,37 @@ export const en: Dictionary = {
     blockedFor: time => `Blocked for ${time}`,
     blocked: 'Blocked',
     gone: 'Blocked and gone',
+    you: 'Your phone',
+    youNote: 'Controls the room',
   },
   feed: 'What is going on',
 
-  groups: { move: 'Movement', weapon: 'Weapon', screen: 'Screen and mouse' },
+  groups: { move: 'Movement', weapon: 'Weapon', screen: 'Screen and pranks' },
   effects: {
     names: {
       jump: 'Jump', hold_ctrl: 'Crouch', block_wasd: 'Block WASD', reload: 'Reload', knife: 'Pull out the knife',
       drop_weapon: 'Drop the weapon', block_lmb: 'Hold left click', grenade_feet: 'Grenade at your feet', mouse_jerk: 'Jerk the aim',
-      flash: 'White flash', screamer: 'Jumpscare',
+      flash: 'White flash', screamer: 'Jumpscare', swap_wasd: 'Drunk legs', fake_ad: 'Junk ad', roach: 'Cockroach',
+      keyhole: 'Keyhole', message: 'Message', footsteps: 'Footsteps behind you',
     },
     about: {
       jump: 'The character jumps, even while you are aiming.',
-      hold_ctrl: 'Ctrl is held down and you stay crouched.',
+      hold_ctrl: 'Ctrl is held down and you stay crouched. Your own Ctrl does nothing meanwhile.',
       block_wasd: 'No walking. Looking around in fear is allowed.',
       reload: 'Usually a second before you meet an enemy.',
       knife: 'Your weapon becomes a knife. Needs CS2 to be running.',
       drop_weapon: 'It lands at your feet. Pick it up.',
       block_lmb: 'The left mouse button is held and will not let go.',
-      grenade_feet: 'Takes a grenade, looks down and throws it. You cannot run away.',
+      grenade_feet: 'Takes a grenade, looks down and throws it. Keyboard and mouse are off until it explodes; only the emergency stop works.',
       mouse_jerk: 'The mouse yanks your view to the side.',
       flash: 'The whole screen turns white.',
-      screamer: 'A random picture and sound from your folders.',
+      screamer: 'A random picture and sound. Seven are already in the folders, and you can add your own.',
+      swap_wasd: 'Forward becomes back, left becomes right.',
+      fake_ad: 'A shouting banner in the middle of a fight. Press Space five times to close it.',
+      roach: 'Runs around the screen and gets in the way of your crosshair.',
+      keyhole: 'The whole screen is black except around the crosshair.',
+      message: 'A friend types a short text and it fills your screen.',
+      footsteps: 'Somebody walks up behind you. Nobody is there, it is only a sound.',
     },
     off: 'Off',
     every: time => `Every ${time}`,
@@ -185,6 +202,8 @@ export const en: Dictionary = {
     imagesNote: 'PNG, JPG, GIF, WebP, BMP',
     soundsNote: 'WAV, MP3, OGG',
     noMedia: 'While the picture folder is empty, the screen shows a red exclamation mark.',
+    ownAd: 'Your own ad',
+    ownAdNote: 'Put a picture and a sound in the folder to show those.',
     openFolder: 'Open',
     chooseFolder: 'Other folder',
   },
@@ -210,6 +229,7 @@ export const en: Dictionary = {
       noGame: 'CS2 is not running',
       noFocus: 'could not switch to CS2',
       elevated: 'the game runs as administrator',
+      fullscreen: 'the game is in exclusive fullscreen',
       timeout: 'took too long',
       refused: 'Windows refused the key press',
     },
@@ -252,7 +272,9 @@ export const en: Dictionary = {
   notices: {
     elevated: 'CS2 runs as administrator',
     elevatedOther: 'The active program runs as administrator',
-    elevatedText: 'Windows blocks key presses from normal programs there. Restart Chaos Link with the same rights, or start the game normally.',
+    elevatedText: 'Windows blocks key presses from normal programs there. The best fix is to close Steam and start it normally, then nobody needs special rights. If that is impossible, restart Chaos Link as administrator.',
+    fullscreen: 'CS2 owns the whole screen',
+    fullscreenText: 'Windows shows nothing on top of it. The flash, jumpscare, ad and message minimize the game for a few seconds, the cockroach and the keyhole do not work. Choose “Fullscreen Windowed” in the CS2 video settings and everything appears on top of the game.',
     restart: 'Restart',
     hotkey: 'The emergency stop does not work',
     hotkeyText: keys => `Another program already uses ${keys}.`,

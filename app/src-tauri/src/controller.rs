@@ -1,6 +1,6 @@
 use chaos_link_core::diagnostics::{export_diagnostics_zip, DiagnosticsSummary};
-use chaos_link_core::directory::build_invitation_url;
-use chaos_link_core::effects::{count_screamer_media, definition_for, EffectEngine};
+use chaos_link_core::directory::{build_admin_url, build_invitation_url};
+use chaos_link_core::effects::{count_screamer_media, definition_for, EffectEngine, Message};
 use chaos_link_core::hotkey::parse_hotkey;
 use chaos_link_core::logging::{RotatingLogWriter, SecretRedactor};
 use chaos_link_core::migration::{
@@ -11,10 +11,10 @@ use chaos_link_core::models::{
     ElevatedStatus, HotkeyStatus, InvitationInfo, JournalEntry, LegacyMigrationInfo,
     MigrationStatus, PendingTestInfo, RoomStatus, ScreamerFoldersInfo, SettingsPatch, UpdateInfo,
 };
-use chaos_link_core::room::{now_unix_ms, RoomCoordinator};
+use chaos_link_core::room::{now_unix_ms, AdminCommand, HostWarning, RoomCoordinator};
 use chaos_link_core::storage::{
-    delete_user_data, generate_guest_password, load_or_initialize, save_secrets, save_settings,
-    SecretProtector, StoragePaths,
+    delete_user_data, generate_admin_password, generate_guest_password, load_or_initialize,
+    save_secrets, save_settings, SecretProtector, StoragePaths,
 };
 use chaos_link_core::updates::{check_latest_release, should_auto_check, ALLOWED_RELEASE_PREFIX};
 use chaos_link_core::{APP_VERSION, CONSENT_VERSION, TEST_COUNTDOWN_MS};
@@ -29,20 +29,32 @@ use tokio::sync::Mutex as AsyncMutex;
 use uuid::Uuid;
 
 use crate::platform::{
-    detect_elevated_foreground, detect_os_language, find_legacy_inno_install, launch_elevated_self,
-    open_path_in_shell, platform_protector, resolve_storage_paths, run_legacy_uninstaller,
-    set_autostart, HookService, PlatformInputBackend,
+    detect_elevated_foreground, detect_exclusive_fullscreen, detect_os_language,
+    find_legacy_inno_install, launch_elevated_self, open_path_in_shell, platform_protector,
+    resolve_storage_paths, run_legacy_uninstaller, set_autostart, HookService,
+    PlatformInputBackend,
 };
+use crate::screamers::install_starter_screamers;
 use crate::tray::{refresh_tray_menu, MAIN_WINDOW_LABEL};
 use crate::tunnel::{spawn_room_supervisor, LiveRoomSnapshot, RoomLaunchConfig, RoomSupervisor};
 
 pub const EVENT_APP_STATE_CHANGED: &str = "app-state-changed";
+
+/// Everything that must never appear in a log.
+fn all_secrets(secrets: &AppSecrets) -> Vec<String> {
+    vec![
+        secrets.directory_secret.clone(),
+        secrets.guest_password.clone(),
+        secrets.admin_password.clone(),
+    ]
+}
 
 struct MutableAppData {
     settings: AppSettings,
     secrets: AppSecrets,
     corrupt_files: Vec<CorruptFileNotice>,
     elevated: ElevatedStatus,
+    exclusive_fullscreen: bool,
     hotkey: HotkeyStatus,
     update_available: Option<UpdateInfo>,
     legacy_inspection: Option<LegacyInstallInspection>,
@@ -73,19 +85,28 @@ impl AppController {
         let paths = resolve_storage_paths()?;
         let protector = platform_protector();
         let default_lang = detect_os_language();
-        let loaded = load_or_initialize(&paths, protector.as_ref(), default_lang)
+        let mut loaded = load_or_initialize(&paths, protector.as_ref(), default_lang)
             .map_err(|e| format!("Failed to initialize storage: {e}"))?;
 
         let redactor = Arc::new(SecretRedactor::new());
-        redactor.set_secrets(vec![
-            loaded.secrets.directory_secret.clone(),
-            loaded.secrets.guest_password.clone(),
-        ]);
+        redactor.set_secrets(all_secrets(&loaded.secrets));
         let logger = Arc::new(RotatingLogWriter::new(
             paths.logs_dir(),
             Arc::clone(&redactor),
         ));
         logger.log_line("INFO", "app", &format!("Chaos Link {APP_VERSION} starting"));
+
+        match install_starter_screamers(&paths, &mut loaded.settings) {
+            Ok(false) => {}
+            Ok(true) => {
+                if let Err(err) = save_settings(&paths, &loaded.settings) {
+                    logger.log_line("WARN", "app", &format!("Settings not saved: {err}"));
+                }
+            }
+            Err(err) => {
+                logger.log_line("WARN", "app", &format!("Starter screamers: {err}"));
+            }
+        }
 
         // Reconcile autostart registry key with saved setting on startup.
         if let Err(err) = set_autostart(loaded.settings.start_with_windows) {
@@ -101,6 +122,7 @@ impl AppController {
             loaded.secrets.guest_password.clone(),
             loaded.settings.effects.clone(),
         ));
+        coordinator.set_admin_password(loaded.secrets.admin_password.clone(), now_unix_ms());
 
         let initial_hotkey = parse_hotkey(&loaded.settings.emergency_hotkey)
             .or_else(|_| parse_hotkey("Ctrl+Shift+F12"))
@@ -137,7 +159,7 @@ impl AppController {
         let hooks = Arc::new(hooks_service);
         let backend = PlatformInputBackend::new(Arc::clone(&hooks));
         PlatformInputBackend::install_panic_release_hook();
-        let engine = Arc::new(EffectEngine::new(backend));
+        let engine = Arc::new(EffectEngine::new(backend).with_ads_dir(paths.ads_dir()));
 
         // Inspect legacy Inno Setup installation if migration has not already completed.
         let (legacy_inspection, legacy_migration) = if !loaded.settings.legacy_migration_done {
@@ -174,7 +196,9 @@ impl AppController {
                 local_room: loaded.settings.local_room.clone(),
                 guest_password: loaded.secrets.guest_password.clone(),
                 tunnel_url: None,
+                admin_url: None,
             },
+            admin_password: loaded.secrets.admin_password.clone(),
             local_port: None,
         }));
 
@@ -194,6 +218,7 @@ impl AppController {
                 secrets: loaded.secrets,
                 corrupt_files: loaded.corrupt_files,
                 elevated,
+                exclusive_fullscreen: false,
                 hotkey: hotkey_status,
                 update_available: None,
                 legacy_inspection,
@@ -302,6 +327,7 @@ impl AppController {
             settings: d.settings.clone(),
             screamer_folders: d.screamer_folders.clone(),
             elevated: d.elevated.clone(),
+            exclusive_fullscreen: d.exclusive_fullscreen,
             hotkey: d.hotkey.clone(),
             update_available: d.update_available.clone(),
             legacy_migration: d.legacy_migration.clone(),
@@ -313,6 +339,18 @@ impl AppController {
     pub fn emit_state(&self) {
         let state = self.snapshot();
         refresh_tray_menu(&self.app_handle, &state);
+        let warning = if state.elevated.foreground_is_elevated {
+            Some(HostWarning::GameIsElevated)
+        } else if state.exclusive_fullscreen {
+            Some(HostWarning::ExclusiveFullscreen)
+        } else {
+            None
+        };
+        self.coordinator.set_host_info(
+            state.invitation.invitation_url.clone(),
+            warning,
+            state.server_time,
+        );
         let _ = self.app_handle.emit(EVENT_APP_STATE_CHANGED, &state);
     }
 
@@ -330,10 +368,12 @@ impl AppController {
                     break;
                 }
                 let next = detect_elevated_foreground();
+                let fullscreen = detect_exclusive_fullscreen();
                 let changed = {
                     let mut d = ctrl.lock_data();
-                    if d.elevated != next {
+                    if d.elevated != next || d.exclusive_fullscreen != fullscreen {
                         d.elevated = next;
+                        d.exclusive_fullscreen = fullscreen;
                         true
                     } else {
                         false
@@ -421,6 +461,13 @@ impl AppController {
             ctrl.spawn_guest_effect(accepted);
         });
 
+        let ctrl_for_admin = Arc::downgrade(self);
+        let on_admin = Arc::new(move |command: AdminCommand| {
+            if let Some(ctrl) = ctrl_for_admin.upgrade() {
+                ctrl.run_admin_command(command);
+            }
+        });
+
         let ctrl_for_state = Arc::downgrade(self);
         let on_state_changed = Arc::new(move || {
             if let Some(ctrl) = ctrl_for_state.upgrade() {
@@ -434,6 +481,7 @@ impl AppController {
             Arc::clone(&self.logger),
             Arc::clone(&self.live_room),
             on_trigger,
+            on_admin,
             on_state_changed,
         );
         *sup_slot = Some(supervisor);
@@ -489,15 +537,20 @@ impl AppController {
                     PathBuf::from(&d.settings.screamer_sounds_dir),
                 )
             };
+            let message = accepted.text.clone().map(|text| Message {
+                text,
+                author: accepted.actor.clone(),
+            });
             let outcome = ctrl
                 .engine
-                .execute(
+                .execute_with(
                     accepted.effect_id,
                     accepted.duration_ms,
                     accepted.seed,
                     &images_dir,
                     &sounds_dir,
                     epoch,
+                    message.as_ref(),
                 )
                 .await;
             ctrl.logger.log_line(
@@ -520,6 +573,34 @@ impl AppController {
             );
             ctrl.emit_state();
         });
+    }
+
+    /// What the host does on a phone goes the same way as a click in the window.
+    fn run_admin_command(&self, command: AdminCommand) {
+        let result = match command {
+            AdminCommand::Pause { paused } => {
+                self.set_paused(paused);
+                Ok(())
+            }
+            AdminCommand::Stop => {
+                self.handle_emergency_stop("Хозяин");
+                Ok(())
+            }
+            AdminCommand::Block { user_id, seconds } => {
+                self.block_guest(&user_id, seconds).map(|_| ())
+            }
+            AdminCommand::Unblock { block_id } => {
+                self.unblock_entry(&block_id);
+                Ok(())
+            }
+            AdminCommand::Effect { effect_id, patch } => {
+                self.update_effect_config(effect_id, patch).map(|_| ())
+            }
+        };
+        if let Err(err) = result {
+            self.logger
+                .log_line("WARN", "room", &format!("Command from the phone: {err}"));
+        }
     }
 
     pub fn set_paused(&self, paused: bool) -> AppState {
@@ -576,10 +657,7 @@ impl AppController {
             d.secrets.clone()
         };
         save_secrets(&self.paths, &secrets, self.protector.as_ref()).map_err(|e| e.to_string())?;
-        self.redactor.set_secrets(vec![
-            secrets.directory_secret.clone(),
-            secrets.guest_password.clone(),
-        ]);
+        self.redactor.set_secrets(all_secrets(&secrets));
 
         self.coordinator.change_guest_password(new_password.clone());
         // Lock order everywhere is `data`, then `live`. Taking them the other way round here
@@ -602,6 +680,46 @@ impl AppController {
         );
         self.emit_state();
         Ok(self.snapshot())
+    }
+
+    /// Makes a new link for the host's phone. Phones that used the old one are disconnected.
+    pub fn regenerate_admin_link(&self) -> Result<AppState, String> {
+        let new_password = generate_admin_password();
+        let (secrets, base_url) = {
+            let mut d = self.lock_data();
+            d.secrets.admin_password = new_password.clone();
+            (d.secrets.clone(), d.settings.directory_url.clone())
+        };
+        save_secrets(&self.paths, &secrets, self.protector.as_ref()).map_err(|e| e.to_string())?;
+        self.redactor.set_secrets(all_secrets(&secrets));
+        self.coordinator
+            .set_admin_password(new_password.clone(), now_unix_ms());
+        {
+            let mut live = self.lock_live();
+            live.admin_password = new_password.clone();
+            let has_link = live.invitation.admin_url.is_some();
+            if let Some(code) = live.invitation.room_code.as_ref().filter(|_| has_link) {
+                let join_url = format!("{}/join#room={code}", base_url.trim_end_matches('/'));
+                live.invitation.admin_url = Some(build_admin_url(&join_url, &new_password));
+            }
+        }
+        self.logger
+            .log_line("INFO", "room", "Link for the host's phone replaced");
+        self.emit_state();
+        Ok(self.snapshot())
+    }
+
+    pub fn copy_admin_link(&self) -> Result<(), String> {
+        let url = self
+            .lock_live()
+            .invitation
+            .admin_url
+            .clone()
+            .ok_or_else(|| "The link is not available yet".to_string())?;
+        self.app_handle
+            .clipboard()
+            .write_text(url)
+            .map_err(|e| e.to_string())
     }
 
     pub fn copy_invitation_link(&self) -> Result<(), String> {
@@ -711,15 +829,20 @@ impl AppController {
             };
 
             let seed = (now_unix_ms() & 0x7FFF_FFFF) as i32;
+            let message = Message {
+                text: "Привет от друзей!".to_string(),
+                author: "Тест".to_string(),
+            };
             let outcome = ctrl
                 .engine
-                .execute(
+                .execute_with(
                     effect_id,
                     duration_ms,
                     seed,
                     &images_dir,
                     &sounds_dir,
                     epoch,
+                    Some(&message),
                 )
                 .await;
             let def = definition_for(effect_id);
@@ -857,7 +980,8 @@ impl AppController {
             match kind {
                 "images" => d.settings.screamer_images_dir.clone(),
                 "sounds" => d.settings.screamer_sounds_dir.clone(),
-                _ => return Err("Unknown folder kind (expected 'images' or 'sounds')".to_string()),
+                "ads" => self.paths.ads_dir().to_string_lossy().into_owned(),
+                _ => return Err("Unknown folder kind".to_string()),
             }
         };
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -1035,10 +1159,7 @@ impl AppController {
         };
 
         // Sync coordinator, redactor, and live invitation with migrated credentials.
-        self.redactor.set_secrets(vec![
-            new_secrets.directory_secret.clone(),
-            new_secrets.guest_password.clone(),
-        ]);
+        self.redactor.set_secrets(all_secrets(&new_secrets));
         self.coordinator
             .update_local_room(new_settings.local_room.clone());
         self.coordinator

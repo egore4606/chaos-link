@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import qrcode from 'qrcode-generator'
+import { useEffect, useMemo, useState } from 'react'
 import { readEvent } from './events'
 import { Scene, useHit } from './Scene'
 import type { EffectId, GuestInfo } from './types'
@@ -37,7 +38,8 @@ function Brakes({ state, t }: Page) {
 
 function Status({ state, t, api, now, run }: Page) {
   const [closing, setClosing] = useState(false)
-  const { roomStatus: status, paused, guests } = state
+  const { roomStatus: status, paused } = state
+  const guests = state.guests.filter(guest => !guest.isAdmin)
   const kind = status.kind === 'online' && paused ? 'paused' : status.kind
   const close = () => { setClosing(true); void run(api.stopRoom()).finally(() => setClosing(false)) }
   const [reason, hint] = status.kind === 'error' ? t.errors[status.error.code] ?? t.errors.unknown : ['', '']
@@ -73,6 +75,7 @@ function Steps({ state, t }: Page) {
 function Ticket({ state, t, api, run }: Page) {
   const [copied, setCopied] = useState(false)
   const [asking, setAsking] = useState(false)
+  const [phone, setPhone] = useState(false)
   const { roomCode, guestPassword } = state.invitation
   const copy = async () => {
     if (await run(api.copyInvitationLink().then(() => true))) { setCopied(true); window.setTimeout(() => setCopied(false), 2000) }
@@ -83,9 +86,29 @@ function Ticket({ state, t, api, run }: Page) {
       <div><dt>{t.room.password}</dt><dd className={guestPassword.length > 12 ? 'code long' : 'code'}>{guestPassword}</dd></div></dl>
     <button className="button main" onClick={() => void copy()}><Icon name={copied ? 'check' : 'copy'}/>{copied ? t.room.copied : t.room.copy}</button>
     <p>{t.room.copyNote}</p>
+    {state.invitation.adminUrl && <button className="button wide" onClick={() => setPhone(true)}><Icon name="phone"/>{t.room.phone}</button>}
+    {phone && state.invitation.adminUrl && <Phone url={state.invitation.adminUrl} t={t} api={api} run={run} onClose={() => setPhone(false)}/>}
     <button className="link" onClick={() => state.guests.length ? setAsking(true) : change()}>{t.room.newPassword}</button>
     {asking && <Dialog title={t.room.newPasswordTitle} onCancel={() => setAsking(false)} actions={<><button className="button main" onClick={change}>{t.room.newPassword}</button><button className="button" onClick={() => setAsking(false)}>{t.cancel}</button></>}>{t.room.newPasswordText}</Dialog>}
   </section>
+}
+
+/** The host's own way in. The code carries a separate password, so it is shown only on request. */
+function Phone({ url, t, api, run, onClose }: Pick<Page, 't' | 'api' | 'run'> & { url: string; onClose(): void }) {
+  const [copied, setCopied] = useState(false)
+  const [size, path] = useMemo(() => {
+    const code = qrcode(0, 'M')
+    code.addData(url)
+    code.make()
+    const count = code.getModuleCount()
+    let d = ''
+    for (let y = 0; y < count; y++) for (let x = 0; x < count; x++) if (code.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`
+    return [count, d] as const
+  }, [url])
+  const copy = async () => { if (await run(api.copyAdminLink().then(() => true))) { setCopied(true); window.setTimeout(() => setCopied(false), 2000) } }
+  return <Dialog title={t.room.phoneTitle} onCancel={onClose} actions={<><button className="button main" onClick={onClose}>{t.room.phoneClose}</button>
+    <button className="button" onClick={() => void copy()}>{copied ? t.room.copied : t.room.phoneCopy}</button><button className="link" onClick={() => void run(api.regenerateAdminLink())}>{t.room.phoneChange}</button></>}>
+    <span className="qr"><svg viewBox={`-3 -3 ${size + 6} ${size + 6}`} role="img" aria-label="QR" shapeRendering="crispEdges"><path d={path}/></svg><span>{t.room.phoneText}</span></span></Dialog>
 }
 
 function Guests({ state, t, api, now, run }: Page) {
@@ -96,7 +119,7 @@ function Guests({ state, t, api, now, run }: Page) {
     : guest.lastActionAt && guest.lastActionEffectId ? t.guests.last(t.effects.names[guest.lastActionEffectId], ago(now - guest.lastActionAt, t)) : t.guests.idle
   return <section className="people"><h2>{t.guests.title}</h2>
     {!state.guests.length && <p>{t.guests.empty}</p>}
-    <ul>{state.guests.map(guest => <li key={guest.id} className={guest.blockedUntil > now ? 'blocked' : ''}><div><b>{guest.name}</b><small>{about(guest)}</small></div>
+    <ul>{state.guests.map(guest => guest.isAdmin ? <li key={guest.id}><div><b>{t.guests.you}</b><small>{t.guests.youNote}</small></div></li> : <li key={guest.id} className={guest.blockedUntil > now ? 'blocked' : ''}><div><b>{guest.name}</b><small>{about(guest)}</small></div>
       {guest.blockedUntil > now
         ? <button className="chip" onClick={() => void run(api.blockGuest(guest.id, 0))}>{t.guests.unblock}</button>
         : <span><button className="chip" onClick={() => void run(api.blockGuest(guest.id, 30))}>{t.guests.mute}</button><button className="chip" onClick={() => void run(api.blockGuest(guest.id, -1))}>{t.guests.block}</button></span>}

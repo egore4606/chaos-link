@@ -1,5 +1,7 @@
 /* What each effect does to the picture */
-.world, .gun, .blade, .white, .ghost, .boom, .grenade, .caps { transform-origin: 480px 345px }
+.world, .gun, .blade, .white, .ghost, .boom, .grenade, .caps, .roach, .advert, .keyhole, .note { transform-origin: 480px 345px }
+.advert text { font-family: var(--display) }
+.scene svg { filter: saturate(.7) brightness(.97) }
 .caps text { font: 400 34px var(--display); fill: var(--ink) }
 .hud rect { fill: var(--ink); opacity: .82 }
 .hud text { font: 400 25px var(--display); fill: #fff }
@@ -23,6 +25,21 @@
 /* One slow fade, never a strobe: this page is open to everybody. */
 .fx-flash .white { animation: white 2.500s ease-in-out }
 .fx-screamer .ghost { animation: ghost 2.500s cubic-bezier(.2, 1.3, .4, 1) }
+.fx-swap_wasd .caps { animation: pop .3s ease-out }
+.fx-swap_wasd .world { animation: drunk 2.500s ease-in-out }
+.fx-roach .roach { animation: scurry 2.500s linear }
+.fx-fake_ad .advert { animation: ad 2.500s ease-in-out }
+/* The hole follows the crosshair, everything else is dark. */
+.fx-keyhole .keyhole { animation: peep 2.500s ease-in-out }
+.fx-message .note { animation: note 2.500s ease-in-out }
+.note text { font-family: var(--display) }
+.fx-footsteps .steps-behind > g { animation: step 1.200s ease-out both }
+@keyframes peep { from, to { transform: scale(7) } 18%, 84% { transform: none } }
+@keyframes note { from, to { opacity: 0 } 12%, 86% { opacity: 1 } }
+@keyframes step { from { opacity: 0 } 15%, 60% { opacity: .75 } to { opacity: 0 } }
+@keyframes drunk { 20%, 60% { transform: translateX(-46px) rotate(-3deg) } 40%, 80% { transform: translateX(46px) rotate(3deg) } }
+@keyframes scurry { from { transform: translate(-680px, 60px) } 22%, 34% { transform: translate(-60px, 40px) rotate(-12deg) } 44%, 58% { transform: translate(170px, -110px) rotate(-40deg) } 66%, 78% { transform: translate(60px, 60px) rotate(60deg) } to { transform: translate(700px, 160px) rotate(10deg) } }
+@keyframes ad { from { transform: scale(.2); opacity: 0 } 12%, 88% { transform: none; opacity: 1 } 50% { transform: scale(1.04) } to { transform: scale(.2); opacity: 0 } }
 @keyframes breathe { 50% { transform: translateY(7px) } }
 @keyframes jump { 35% { transform: translateY(130px) } 80% { transform: translateY(-16px) } }
 @keyframes sag { 35% { transform: translate(14px, 60px) } }

@@ -22,7 +22,7 @@ impl Language {
     }
 }
 
-/// Canonical identifier for each of the 11 Chaos Link effects.
+/// Canonical identifier for each Chaos Link effect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EffectId {
@@ -37,10 +37,16 @@ pub enum EffectId {
     GrenadeFeet,
     Flash,
     Screamer,
+    SwapWasd,
+    Roach,
+    FakeAd,
+    Keyhole,
+    Footsteps,
+    Message,
 }
 
 impl EffectId {
-    pub const ALL: [EffectId; 11] = [
+    pub const ALL: [EffectId; 17] = [
         EffectId::Knife,
         EffectId::Reload,
         EffectId::Jump,
@@ -52,6 +58,12 @@ impl EffectId {
         EffectId::GrenadeFeet,
         EffectId::Flash,
         EffectId::Screamer,
+        EffectId::SwapWasd,
+        EffectId::Roach,
+        EffectId::FakeAd,
+        EffectId::Keyhole,
+        EffectId::Footsteps,
+        EffectId::Message,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -67,6 +79,12 @@ impl EffectId {
             EffectId::GrenadeFeet => "grenade_feet",
             EffectId::Flash => "flash",
             EffectId::Screamer => "screamer",
+            EffectId::SwapWasd => "swap_wasd",
+            EffectId::Roach => "roach",
+            EffectId::FakeAd => "fake_ad",
+            EffectId::Keyhole => "keyhole",
+            EffectId::Footsteps => "footsteps",
+            EffectId::Message => "message",
         }
     }
 
@@ -83,6 +101,12 @@ impl EffectId {
             "grenade_feet" => Some(EffectId::GrenadeFeet),
             "flash" => Some(EffectId::Flash),
             "screamer" => Some(EffectId::Screamer),
+            "swap_wasd" => Some(EffectId::SwapWasd),
+            "roach" => Some(EffectId::Roach),
+            "fake_ad" => Some(EffectId::FakeAd),
+            "keyhole" => Some(EffectId::Keyhole),
+            "footsteps" => Some(EffectId::Footsteps),
+            "message" => Some(EffectId::Message),
             _ => None,
         }
     }
@@ -184,6 +208,8 @@ pub struct InvitationInfo {
     pub local_room: String,
     pub guest_password: String,
     pub tunnel_url: Option<String>,
+    /// Link that lets the host run the room from a phone. Never shown to guests.
+    pub admin_url: Option<String>,
 }
 
 /// Guest currently connected to the room.
@@ -197,6 +223,8 @@ pub struct GuestInfo {
     pub last_action_effect_id: Option<EffectId>,
     pub blocked_until: i64,
     pub blocked_permanently: bool,
+    /// The host on a phone.
+    pub is_admin: bool,
 }
 
 /// Active block entry (allows unblocking guests even after they disconnect).
@@ -338,6 +366,8 @@ pub struct AppSettings {
     pub screamer_images_dir: String,
     pub screamer_sounds_dir: String,
     pub legacy_migration_done: bool,
+    /// Which set of built-in screamers was copied, so that deleted ones do not come back.
+    pub starter_screamers: u32,
     pub effects: BTreeMap<EffectId, EffectConfig>,
 }
 
@@ -383,11 +413,12 @@ impl AppSettings {
             screamer_images_dir,
             screamer_sounds_dir,
             legacy_migration_done: false,
+            starter_screamers: 0,
             effects,
         }
     }
 
-    /// Ensure all 11 effects exist and values are within valid bounds.
+    /// Ensure every effect exists and values are within valid bounds.
     pub fn sanitize(&mut self) {
         for def in crate::effects::all_effect_definitions() {
             let entry = self.effects.entry(def.id).or_insert(EffectConfig {
@@ -416,6 +447,9 @@ impl AppSettings {
 pub struct AppSecrets {
     pub directory_secret: String,
     pub guest_password: String,
+    /// Opens the room with the host's rights. Empty in files written before 1.1.0.
+    #[serde(default)]
+    pub admin_password: String,
 }
 
 /// Complete immutable snapshot sent to the React frontend.
@@ -435,6 +469,8 @@ pub struct AppState {
     pub settings: AppSettings,
     pub screamer_folders: ScreamerFoldersInfo,
     pub elevated: ElevatedStatus,
+    /// CS2 owns the screen, so nothing can be drawn over it.
+    pub exclusive_fullscreen: bool,
     pub hotkey: HotkeyStatus,
     pub update_available: Option<UpdateInfo>,
     pub legacy_migration: Option<LegacyMigrationInfo>,

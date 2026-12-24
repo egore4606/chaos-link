@@ -65,6 +65,11 @@ impl StoragePaths {
         self.config_dir.join("screamer").join("sounds")
     }
 
+    /// The player's own pictures and sounds for the ad effect.
+    pub fn ads_dir(&self) -> PathBuf {
+        self.config_dir.join("ads")
+    }
+
     pub fn logs_dir(&self) -> PathBuf {
         self.data_dir.join("logs")
     }
@@ -81,6 +86,7 @@ impl StoragePaths {
         fs::create_dir_all(&self.config_dir)?;
         fs::create_dir_all(self.default_screamer_images_dir())?;
         fs::create_dir_all(self.default_screamer_sounds_dir())?;
+        fs::create_dir_all(self.ads_dir())?;
         fs::create_dir_all(self.logs_dir())?;
         Ok(())
     }
@@ -109,6 +115,11 @@ pub fn generate_room_code() -> String {
 
 pub fn generate_guest_password() -> String {
     generate_code_chars(8)
+}
+
+/// Long enough that nobody guesses it: it gives the host's rights.
+pub fn generate_admin_password() -> String {
+    generate_code_chars(20)
 }
 
 pub fn generate_directory_secret() -> String {
@@ -286,7 +297,13 @@ pub fn load_or_initialize(
     let secrets_path = paths.secrets_path();
     let secrets = if secrets_path.exists() {
         match load_secrets(paths, protector) {
-            Ok(loaded) => loaded,
+            Ok(mut loaded) => {
+                if loaded.admin_password.len() < 16 {
+                    loaded.admin_password = generate_admin_password();
+                    save_secrets(paths, &loaded, protector)?;
+                }
+                loaded
+            }
             Err(err) => {
                 let backup = quarantine_corrupt_file(&secrets_path)
                     .map(|p| p.to_string_lossy().to_string())
@@ -299,6 +316,7 @@ pub fn load_or_initialize(
                 let fresh = AppSecrets {
                     directory_secret: generate_directory_secret(),
                     guest_password: generate_guest_password(),
+                    admin_password: generate_admin_password(),
                 };
                 save_secrets(paths, &fresh, protector)?;
                 fresh
@@ -308,6 +326,7 @@ pub fn load_or_initialize(
         let fresh = AppSecrets {
             directory_secret: generate_directory_secret(),
             guest_password: generate_guest_password(),
+            admin_password: generate_admin_password(),
         };
         save_secrets(paths, &fresh, protector)?;
         fresh

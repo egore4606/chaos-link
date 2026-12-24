@@ -61,13 +61,14 @@ export function App() {
   const t = DICTIONARIES[lang]
   const page: Page = { state, t, lang, api, now: clock + offset.current, run }
   const kind = state.roomStatus.kind === 'online' && state.paused ? 'paused' : state.roomStatus.kind
+  const friends = state.guests.filter(guest => !guest.isAdmin).length
   const canStop = (kind !== 'stopped' && kind !== 'error' && kind !== 'paused') || state.pendingTest !== null
 
   return <div className="app">
     {!state.settings.consentAccepted ? <Consent {...page}/> : <>
       <header className="top">
         <nav role="tablist">{TABS.map(name => <button key={name} role="tab" aria-selected={tab === name} onClick={() => setTab(name)}>{t.tabs[name]}</button>)}</nav>
-        {tab !== 'room' && <button className={'pill ' + kind} onClick={() => setTab('room')}>{t.status.pill[kind]}{state.guests.length > 0 && <b>{state.guests.length}</b>}</button>}
+        {tab !== 'room' && <button className={'pill ' + kind} onClick={() => setTab('room')}>{t.status.pill[kind]}{friends > 0 && <b>{friends}</b>}</button>}
         {canStop && <button className="button main stop" title={`${t.stopAllHint} (${state.hotkey.shortcut})`} onClick={() => void run(api.emergencyStop())}>{t.stopAll}</button>}
       </header>
       <main key={tab}>
@@ -99,6 +100,7 @@ function Consent({ state, t, lang, api, run }: Page) {
 
 function Notices({ state, t, api, run, onHotkey }: Page & { onHotkey(): void }) {
   const { elevated, hotkey, corruptFiles, updateAvailable, legacyMigration: old } = state
+  const [hiddenScreen, setHiddenScreen] = useState(false)
   const [hiddenUpdate, setHiddenUpdate] = useState('')
   const items: ReactNode[] = []
   const add = (id: string, tone: 'bad' | 'info', title: string, text: string, actions: ReactNode) =>
@@ -106,6 +108,7 @@ function Notices({ state, t, api, run, onHotkey }: Page & { onHotkey(): void }) 
   if (elevated.foregroundIsElevated && !elevated.appIsElevated) {
     add('elevated', 'bad', elevated.foregroundProcess === 'cs2.exe' ? t.notices.elevated : t.notices.elevatedOther, t.notices.elevatedText, <button className="chip" onClick={() => void run(api.restartAsAdministrator())}>{t.notices.restart}</button>)
   }
+  else if (state.exclusiveFullscreen && !hiddenScreen) add('fullscreen', 'info', t.notices.fullscreen, t.notices.fullscreenText, <button className="chip" onClick={() => setHiddenScreen(true)}>{t.hide}</button>)
   if (hotkey.conflict) add('hotkey', 'bad', t.notices.hotkey, t.notices.hotkeyText(hotkey.shortcut), <button className="chip" onClick={onHotkey}>{t.notices.chooseHotkey}</button>)
   if (corruptFiles.length) add('corrupt', 'bad', t.notices.corrupt, t.notices.corruptText(corruptFiles.map(file => file.backupPath).join(', ')), <button className="chip" onClick={() => void run(api.dismissCorruptNotice())}>{t.hide}</button>)
   if (old && old.status !== 'dismissed') {
@@ -122,6 +125,6 @@ function Notices({ state, t, api, run, onHotkey }: Page & { onHotkey(): void }) 
 
 /** Only in a browser: switches between prepared states while working on the design. */
 function MockBar() {
-  const scenarios: MockScenario[] = ['first_start', 'stopped', 'starting', 'online', 'paused', 'reconnecting', 'error', 'elevated_game', 'hotkey_conflict', 'legacy_migration', 'update_and_corrupt', 'testing_effect', 'closing']
+  const scenarios: MockScenario[] = ['first_start', 'stopped', 'starting', 'online', 'paused', 'reconnecting', 'error', 'elevated_game', 'fullscreen_game', 'hotkey_conflict', 'legacy_migration', 'update_and_corrupt', 'testing_effect', 'closing']
   return <select className="mock" aria-label="Mock" onChange={event => api.applyMockScenario?.(event.target.value as MockScenario)} defaultValue="online">{scenarios.map(name => <option key={name}>{name}</option>)}</select>
 }

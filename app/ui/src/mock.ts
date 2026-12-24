@@ -36,6 +36,12 @@ const DEFAULT_EFFECTS_META: Array<{
   { id: 'grenade_feet', defaultLabel: 'Граната под себя', category: 'Управление', icon: 'bomb', cooldown: 90, duration: 6, supportsDuration: false, minDuration: 6, maxDuration: 6 },
   { id: 'flash', defaultLabel: 'Белая вспышка', category: 'Экран и звук', icon: 'sun', cooldown: 45, duration: 3, supportsDuration: true, minDuration: 1, maxDuration: 30 },
   { id: 'screamer', defaultLabel: 'Скример', category: 'Экран и звук', icon: 'volume-2', cooldown: 90, duration: 3, supportsDuration: true, minDuration: 1, maxDuration: 30 },
+  { id: 'swap_wasd', defaultLabel: 'Пьяные ноги', category: 'Управление', icon: 'shuffle', cooldown: 75, duration: 10, supportsDuration: true, minDuration: 1, maxDuration: 60 },
+  { id: 'roach', defaultLabel: 'Таракан', category: 'Экран и звук', icon: 'bug', cooldown: 75, duration: 12, supportsDuration: true, minDuration: 3, maxDuration: 60 },
+  { id: 'fake_ad', defaultLabel: 'Реклама', category: 'Экран и звук', icon: 'megaphone', cooldown: 90, duration: 12, supportsDuration: true, minDuration: 3, maxDuration: 30 },
+  { id: 'keyhole', defaultLabel: 'Замочная скважина', category: 'Экран и звук', icon: 'key-round', cooldown: 75, duration: 8, supportsDuration: true, minDuration: 2, maxDuration: 30 },
+  { id: 'footsteps', defaultLabel: 'Шаги за спиной', category: 'Экран и звук', icon: 'footprints', cooldown: 60, duration: 7, supportsDuration: true, minDuration: 3, maxDuration: 20 },
+  { id: 'message', defaultLabel: 'Послание', category: 'Экран и звук', icon: 'message-square', cooldown: 45, duration: 5, supportsDuration: true, minDuration: 2, maxDuration: 15 },
 ]
 
 function buildDefaultEffectConfigs(): Record<EffectId, EffectConfig> {
@@ -89,6 +95,7 @@ function defaultSettings(language: Language): AppSettings {
     screamerImagesDir: 'C:\\Users\\Player\\AppData\\Roaming\\ChaosLink\\screamer\\images',
     screamerSoundsDir: 'C:\\Users\\Player\\AppData\\Roaming\\ChaosLink\\screamer\\sounds',
     legacyMigrationDone: true,
+    starterScreamers: 1,
     effects: buildDefaultEffectConfigs(),
   }
 }
@@ -96,7 +103,7 @@ function defaultSettings(language: Language): AppSettings {
 function makeBaseState(language: Language): AppState {
   const settings = defaultSettings(language)
   return {
-    appVersion: '1.0.1',
+    appVersion: '1.1.0',
     serverTime: Date.now(),
     roomStatus: { kind: 'stopped' },
     paused: false,
@@ -106,6 +113,7 @@ function makeBaseState(language: Language): AppState {
       localRoom: 'K7M2',
       guestPassword: 'ABCD2345',
       tunnelUrl: null,
+      adminUrl: null,
     },
     guests: [],
     activeBlocks: [],
@@ -116,14 +124,15 @@ function makeBaseState(language: Language): AppState {
     screamerFolders: {
       imagesDir: settings.screamerImagesDir,
       soundsDir: settings.screamerSoundsDir,
-      imageCount: 4,
-      soundCount: 3,
+      imageCount: 7,
+      soundCount: 7,
     },
     elevated: {
       appIsElevated: false,
       foregroundIsElevated: false,
       foregroundProcess: null,
     },
+    exclusiveFullscreen: false,
     hotkey: {
       shortcut: 'Ctrl+Shift+F12',
       registered: true,
@@ -184,6 +193,7 @@ export function createMockApi(): AppApi {
       localRoom: 'K7M2',
       guestPassword: base.invitation.guestPassword,
       tunnelUrl: 'https://brave-fox-42.trycloudflare.com',
+      adminUrl: 'https://chaos.egore4606.eu/join#room=M4XK9Q2P&admin=MOCKADMINPASSWORD234',
     }
     base.guests = [
       {
@@ -194,6 +204,7 @@ export function createMockApi(): AppApi {
         lastActionEffectId: 'jump',
         blockedUntil: 0,
         blockedPermanently: false,
+        isAdmin: false,
       },
       {
         id: 'g-2',
@@ -203,6 +214,7 @@ export function createMockApi(): AppApi {
         lastActionEffectId: 'flash',
         blockedUntil: 0,
         blockedPermanently: false,
+        isAdmin: false,
       },
       {
         id: 'g-3',
@@ -212,6 +224,7 @@ export function createMockApi(): AppApi {
         lastActionEffectId: 'screamer',
         blockedUntil: now + 25_000,
         blockedPermanently: false,
+        isAdmin: false,
       },
     ]
     base.activeBlocks = [
@@ -322,6 +335,12 @@ export function createMockApi(): AppApi {
           foregroundProcess: 'cs2.exe',
         }
         state = s
+        break
+      }
+      case 'fullscreen_game': {
+        state = makeOnlineState(lang)
+        state.exclusiveFullscreen = true
+        state.guests.push({ id: 'g-4', name: 'Хозяин', joinedAt: now, lastActionAt: null, lastActionEffectId: null, blockedUntil: 0, blockedPermanently: false, isAdmin: true })
         break
       }
       case 'hotkey_conflict': {
@@ -521,6 +540,19 @@ export function createMockApi(): AppApi {
       if (typeof navigator !== 'undefined' && navigator.clipboard) {
         await navigator.clipboard.writeText(link)
       }
+    },
+
+    async copyAdminLink() {
+      const link = state.invitation.adminUrl
+      if (!link) throw new Error('The link is not available yet')
+      await navigator.clipboard?.writeText(link)
+    },
+
+    async regenerateAdminLink() {
+      if (state.invitation.adminUrl) state.invitation.adminUrl = `https://chaos.egore4606.eu/join#room=${state.invitation.roomCode}&admin=${randomPassword()}${randomPassword()}`
+      state.guests = state.guests.filter(guest => !guest.isAdmin)
+      emit()
+      return cloneState()
     },
 
     async blockGuest(guestId, seconds) {

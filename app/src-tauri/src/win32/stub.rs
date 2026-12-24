@@ -1,6 +1,6 @@
 //! Non-Windows stub implementations so `chaos-link-app` code stays well-typed across targets.
 
-use chaos_link_core::effects::{InputBackend, KeyCode, MouseButton, OverlayHandle};
+use chaos_link_core::effects::{InputBackend, KeyCode, Message, MouseButton, OverlayHandle};
 use chaos_link_core::hotkey::HotkeySpec;
 use chaos_link_core::models::{ElevatedStatus, HotkeyStatus, Language};
 use chaos_link_core::storage::{PlainSecretProtector, SecretProtector, StoragePaths};
@@ -30,6 +30,10 @@ pub fn resolve_storage_paths() -> Result<StoragePaths, String> {
 
 pub fn detect_elevated_foreground() -> ElevatedStatus {
     ElevatedStatus::default()
+}
+
+pub fn detect_exclusive_fullscreen() -> bool {
+    false
 }
 
 pub fn launch_elevated_self() -> Result<(), String> {
@@ -125,11 +129,21 @@ impl InputBackend for StubInputBackend {
     fn apply_blocked_key_mask(&self, _mask: u64) -> Result<(), String> {
         Ok(())
     }
-    fn set_mouse_move_blocked(&self, _blocked: bool) -> Result<(), String> {
+    fn set_all_input_blocked(&self, _blocked: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn repeat_key(&self, _key: KeyCode) -> Result<(), String> {
         Ok(())
     }
     fn set_lmb_release_blocked(&self, _blocked: bool) -> Result<(), String> {
         Ok(())
+    }
+    fn set_movement_swapped(&self, _swapped: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn set_space_watched(&self, _watched: bool) {}
+    fn space_presses(&self) -> u32 {
+        0
     }
     fn ensure_cs2_foreground(&self) -> Result<(), String> {
         Ok(())
@@ -142,6 +156,26 @@ impl InputBackend for StubInputBackend {
         _image_path: Option<PathBuf>,
         _sound_path: Option<PathBuf>,
     ) -> Result<Box<dyn OverlayHandle>, String> {
+        Ok(Box::new(StubOverlay))
+    }
+    fn show_ad_overlay(
+        &self,
+        _image_path: Option<PathBuf>,
+        _sound_path: Option<PathBuf>,
+        _remaining: u32,
+    ) -> Result<Box<dyn OverlayHandle>, String> {
+        Ok(Box::new(StubOverlay))
+    }
+    fn show_roach_overlay(&self, _seed: u64) -> Result<Box<dyn OverlayHandle>, String> {
+        Ok(Box::new(StubOverlay))
+    }
+    fn show_keyhole_overlay(&self) -> Result<Box<dyn OverlayHandle>, String> {
+        Ok(Box::new(StubOverlay))
+    }
+    fn show_message_overlay(&self, _message: &Message) -> Result<Box<dyn OverlayHandle>, String> {
+        Ok(Box::new(StubOverlay))
+    }
+    fn play_footsteps(&self, _seed: u64) -> Result<Box<dyn OverlayHandle>, String> {
         Ok(Box::new(StubOverlay))
     }
     fn release_all(&self) {}

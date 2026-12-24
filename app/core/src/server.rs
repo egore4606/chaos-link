@@ -16,11 +16,14 @@ use tracing::{info, warn};
 
 use crate::directory::{directory_proof, is_valid_directory_secret};
 use crate::guard::{ConnectionGuard, MessageBudget};
-use crate::room::{now_unix_ms, AcceptedTrigger, OutboundWsMessage, RoomCoordinator};
+use crate::room::{now_unix_ms, AcceptedTrigger, AdminCommand, OutboundWsMessage, RoomCoordinator};
 use crate::{MAX_WS_MESSAGE_BYTES, PROTOCOL_VERSION};
 
 /// Callback invoked whenever a guest triggers an accepted effect.
 pub type TriggerHandler = Arc<dyn Fn(AcceptedTrigger) + Send + Sync>;
+
+/// Callback for what the host does on a phone. Settings have to be saved, so the app does it.
+pub type AdminHandler = Arc<dyn Fn(AdminCommand) + Send + Sync>;
 
 /// Callback invoked whenever guest/room state changes so the desktop UI can refresh.
 pub type StateChangedHandler = Arc<dyn Fn() + Send + Sync>;
@@ -30,6 +33,7 @@ pub struct RoomServerContext {
     pub guard: Arc<ConnectionGuard>,
     pub directory_secret: Option<String>,
     pub on_trigger: TriggerHandler,
+    pub on_admin: AdminHandler,
     pub on_state_changed: StateChangedHandler,
 }
 
@@ -51,6 +55,7 @@ struct ClientMessage {
     token: Option<String>,
     effect_id: Option<String>,
     client_time: Option<i64>,
+    text: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -228,10 +233,19 @@ async fn handle_socket(
     }
 
     let (tx, mut rx) = mpsc::channel::<OutboundWsMessage>(64);
-    let Some(guest_id) =
-        ctx.coordinator
-            .add_guest(name.clone(), client_address, tx.clone(), now_unix_ms())
-    else {
+    let is_admin = role == "admin";
+    let name = if is_admin {
+        "Хозяин".to_string()
+    } else {
+        name
+    };
+    let Some(guest_id) = ctx.coordinator.add_connection(
+        name.clone(),
+        client_address,
+        tx.clone(),
+        is_admin,
+        now_unix_ms(),
+    ) else {
         refuse(&mut socket, "Room is full").await;
         return;
     };
@@ -309,7 +323,7 @@ async fn handle_socket(
                     );
                     continue;
                 }
-                handle_guest_message(&ctx, &guest_id, &tx, &text);
+                handle_guest_message(&ctx, &guest_id, is_admin, &tx, &text);
             }
             Ok(Message::Ping(_)) | Ok(Message::Pong(_)) => {}
             Ok(Message::Close(_)) => break,
@@ -348,6 +362,7 @@ async fn handle_socket(
 fn handle_guest_message(
     ctx: &RoomServerContext,
     guest_id: &str,
+    is_admin: bool,
     tx: &mpsc::Sender<OutboundWsMessage>,
     raw: &str,
 ) {
@@ -362,10 +377,12 @@ fn handle_guest_message(
                 send_error(tx, "unsupported_message", "Команда не поддерживается");
                 return;
             };
-            match ctx
-                .coordinator
-                .trigger_by_guest(guest_id, effect_id, now_unix_ms())
-            {
+            match ctx.coordinator.trigger_with_text(
+                guest_id,
+                effect_id,
+                msg.text.as_deref(),
+                now_unix_ms(),
+            ) {
                 Ok(accepted) => {
                     (ctx.on_trigger)(accepted);
                     (ctx.on_state_changed)();
@@ -394,11 +411,16 @@ fn handle_guest_message(
                 let _ = tx.try_send(OutboundWsMessage::Text(Arc::from(text)));
             }
         }
-        Some("pause") | Some("hostControl") | Some("blockUser") | Some("setCooldown") => {
+        Some("admin") if is_admin => match serde_json::from_str::<AdminCommand>(raw) {
+            Ok(command) => (ctx.on_admin)(command),
+            Err(_) => send_error(tx, "unsupported_message", "Команда не поддерживается"),
+        },
+        Some("admin") | Some("pause") | Some("hostControl") | Some("blockUser")
+        | Some("setCooldown") => {
             send_error(
                 tx,
                 "admin_required",
-                "Управление доступно только в приложении хозяина",
+                "Управлять комнатой может только хозяин",
             );
         }
         _ => {

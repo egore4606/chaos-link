@@ -12,6 +12,12 @@ export type EffectId =
   | 'grenade_feet'
   | 'flash'
   | 'screamer'
+  | 'swap_wasd'
+  | 'roach'
+  | 'fake_ad'
+  | 'keyhole'
+  | 'footsteps'
+  | 'message'
 
 export interface EffectConfig {
   enabled: boolean
@@ -59,6 +65,8 @@ export interface InvitationInfo {
   localRoom: string
   guestPassword: string
   tunnelUrl: string | null
+  /** Gives a phone the host's rights. */
+  adminUrl: string | null
 }
 
 export interface GuestInfo {
@@ -69,6 +77,8 @@ export interface GuestInfo {
   lastActionEffectId: EffectId | null
   blockedUntil: number
   blockedPermanently: boolean
+  /** The host's own phone. */
+  isAdmin: boolean
 }
 
 export interface BlockEntry {
@@ -162,6 +172,7 @@ export interface AppSettings {
   screamerImagesDir: string
   screamerSoundsDir: string
   legacyMigrationDone: boolean
+  starterScreamers: number
   effects: Record<EffectId, EffectConfig>
 }
 
@@ -179,6 +190,8 @@ export interface AppState {
   settings: AppSettings
   screamerFolders: ScreamerFoldersInfo
   elevated: ElevatedStatus
+  /** The game hides every other window. */
+  exclusiveFullscreen: boolean
   hotkey: HotkeyStatus
   updateAvailable: UpdateInfo | null
   legacyMigration: LegacyMigrationInfo | null
@@ -214,6 +227,7 @@ export type MockScenario =
   | 'reconnecting'
   | 'error'
   | 'elevated_game'
+  | 'fullscreen_game'
   | 'hotkey_conflict'
   | 'legacy_migration'
   | 'update_and_corrupt'
@@ -231,13 +245,15 @@ export interface AppApi {
   emergencyStop(): Promise<AppState>
   regeneratePassword(): Promise<AppState>
   copyInvitationLink(): Promise<void>
+  copyAdminLink(): Promise<void>
+  regenerateAdminLink(): Promise<AppState>
   blockGuest(guestId: string, seconds: number): Promise<AppState>
   unblockEntry(blockId: string): Promise<AppState>
   updateEffectConfig(effectId: EffectId, patch: EffectConfigPatch): Promise<AppState>
   testEffect(effectId: EffectId): Promise<AppState>
   cancelTestEffect(): Promise<AppState>
   updateSettings(patch: SettingsPatch): Promise<AppState>
-  openScreamerFolder(kind: ScreamerFolderKind): Promise<void>
+  openScreamerFolder(kind: ScreamerFolderKind | 'ads'): Promise<void>
   chooseScreamerFolder(kind: ScreamerFolderKind): Promise<AppState | null>
   refreshScreamerCounts(): Promise<AppState>
   exportDiagnostics(): Promise<string | null>

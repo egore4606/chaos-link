@@ -31,6 +31,7 @@ function Details({ state, t, api, now, run, effect, hit }: Page & { effect: Effe
     <Stepper key={id + 'c'} t={t} title={t.effects.cooldown} unit={seconds(1)} min={0} max={3600} step={5} value={effect.cooldownSeconds} onChange={cooldownSeconds => void run(api.updateEffectConfig(id, { cooldownSeconds }))}/>
     {effect.supportsDuration && <Stepper key={id + 'd'} t={t} title={t.effects.duration} unit={seconds(1)} min={effect.minDurationSeconds} max={effect.maxDurationSeconds} step={1} value={effect.durationSeconds} onChange={durationSeconds => void run(api.updateEffectConfig(id, { durationSeconds }))}/>}
     {id === 'screamer' && <Folders state={state} t={t} api={api} run={run}/>}
+    {id === 'fake_ad' && <div className="row"><span><b>{t.effects.ownAd}</b><small>{t.effects.ownAdNote}</small></span><button className="chip" onClick={() => void run(api.openScreamerFolder('ads'))}>{t.effects.openFolder}</button></div>}
     <div className="try">{testing
       ? <button className="button" onClick={() => void run(api.cancelTestEffect())}><strong>{t.effects.testing(Math.max(1, Math.ceil((testing.executeAt - now) / 1000)))}</strong>{t.effects.testCancel}</button>
       : <button className="button main" onClick={() => void run(api.testEffect(id))}>{t.effects.test}</button>}

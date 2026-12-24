@@ -33,6 +33,8 @@ function createTauriApi(): AppApi {
     emergencyStop: () => invoke<AppState>('emergency_stop'),
     regeneratePassword: () => invoke<AppState>('regenerate_password'),
     copyInvitationLink: () => invoke<void>('copy_invitation_link'),
+    copyAdminLink: () => invoke<void>('copy_admin_link'),
+    regenerateAdminLink: () => invoke<AppState>('regenerate_admin_link'),
     blockGuest: (guestId: string, seconds: number) =>
       invoke<AppState>('block_guest', { guestId, seconds }),
     unblockEntry: (blockId: string) => invoke<AppState>('unblock_entry', { blockId }),
@@ -41,7 +43,7 @@ function createTauriApi(): AppApi {
     testEffect: (effectId: EffectId) => invoke<AppState>('test_effect', { effectId }),
     cancelTestEffect: () => invoke<AppState>('cancel_test_effect'),
     updateSettings: (patch: SettingsPatch) => invoke<AppState>('update_settings', { patch }),
-    openScreamerFolder: (kind: ScreamerFolderKind) =>
+    openScreamerFolder: (kind: ScreamerFolderKind | 'ads') =>
       invoke<void>('open_screamer_folder', { kind }),
     chooseScreamerFolder: (kind: ScreamerFolderKind) =>
       invoke<AppState | null>('choose_screamer_folder', { kind }),

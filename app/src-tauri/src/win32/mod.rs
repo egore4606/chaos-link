@@ -6,6 +6,8 @@
 #[cfg(windows)]
 pub mod dpapi;
 #[cfg(windows)]
+pub mod fullscreen;
+#[cfg(windows)]
 pub mod hooks;
 #[cfg(windows)]
 pub mod input;
@@ -13,6 +15,8 @@ pub mod input;
 pub mod job;
 #[cfg(windows)]
 pub mod overlay;
+#[cfg(windows)]
+pub mod roach;
 #[cfg(windows)]
 pub mod system;
 

@@ -5,9 +5,9 @@ import type { AppApi, AppState, EffectId, Language } from './types'
 export type Group = 'move' | 'weapon' | 'screen'
 /** Same order and colours as the keys friends see on the website. */
 export const GROUPS: Array<[Group, EffectId[]]> = [
-  ['move', ['jump', 'hold_ctrl', 'block_wasd']],
+  ['move', ['jump', 'hold_ctrl', 'block_wasd', 'swap_wasd']],
   ['weapon', ['reload', 'knife', 'drop_weapon', 'block_lmb', 'grenade_feet']],
-  ['screen', ['mouse_jerk', 'flash', 'screamer']],
+  ['screen', ['mouse_jerk', 'flash', 'screamer', 'fake_ad', 'roach', 'keyhole', 'message', 'footsteps']],
 ]
 
 /** Everything a page needs. `run` performs a command and shows a message if it fails. */
@@ -34,10 +34,17 @@ const glyphs: Record<string, ReactNode> = {
   mouse_jerk: <><circle cx="9.500" cy="14.500" r="6"/><path d="M9.500 5.500v5m0 8v4M.8 14.500h4.700m8 0h4M14.500 9.500 21 3m-5.500 0H21v5.500"/></>,
   flash: <><circle cx="12" cy="12" r="4.500" fill="currentColor"/><path d="M12 1.500v3m0 15v3M1.500 12h3m15 0h3M4.600 4.600l2.100 2.100m10.600 10.600 2.100 2.100m0-14.800-2.100 2.100M6.700 17.300l-2.100 2.100"/></>,
   screamer: <><path d="M4 21V10.500a8 8 0 0 1 16 0V21l-3-2.500-2.500 2.500-2.500-2.500L9.500 21 7 18.500z" fill="currentColor"/><g fill="var(--key,#fff)" stroke="none"><circle cx="9" cy="9.500" r="1.500"/><circle cx="15" cy="9.500" r="1.500"/><ellipse cx="12" cy="14" rx="1.700" ry="2.300"/></g></>,
+  swap_wasd: <path d="M3 7h4l9 10h5m-3.500-3.500L21 17l-3.500 3.500M3 17h4l2.500-2.800M13.500 9.800 16 7h5m-3.500-3.500L21 7l-3.500 3.500"/>,
+  roach: <><ellipse cx="12" cy="14" rx="4" ry="7" fill="currentColor"/><path d="M8 11 3 8.500M8 14.500H2.500M8.500 18 4 21M16 11l5-2.500M16 14.500h5.500M15.500 18l4.500 3M10.500 7 8 2m5.500 5L16 2"/></>,
+  fake_ad: <><path d="M3 9.500v5h4l9 5v-15l-9 5z" fill="currentColor"/><path d="m7.500 15.500 1.500 5.500M19.500 9a4 4 0 0 1 0 6"/></>,
+  keyhole: <><rect x="3" y="2.500" width="18" height="19" rx="4" fill="currentColor"/><path d="M12 6.500a3.200 3.200 0 0 0-1.500 6L9 18h6l-1.500-5.500a3.200 3.200 0 0 0-1.500-6Z" fill="var(--key,#fff)" stroke="none"/></>,
+  message: <><path d="M3 4h18v12.500H11L6 21v-4.500H3z" fill="currentColor"/><path d="M7.500 8.500h9M7.500 12h6" stroke="var(--key,#fff)"/></>,
+  footsteps: <><g fill="currentColor"><ellipse cx="7.500" cy="8" rx="3" ry="4.500"/><ellipse cx="16.500" cy="12.500" rx="3" ry="4.500"/></g><path d="M6.500 16.500h2M15.500 21h2" strokeWidth="4"/></>,
   other: <path d="m13.500 1.500-9.500 13h7l-1 8 10-13h-7.500z" fill="currentColor"/>,
   download: <><path d="M12 3v11m-5-4.500 5 5 5-5"/><path d="M4 20h16"/></>,
   copy: <><rect x="8" y="8" width="13" height="13" rx="3" fill="currentColor"/><path d="M4.500 15.500H4a1.500 1.500 0 0 1-1.500-1.500V4.500A1.500 1.500 0 0 1 4 3h9.500A1.500 1.500 0 0 1 15 4.500V5"/></>,
   check: <path d="m4 12.500 5.500 5.500L20.500 6"/>,
+  phone: <><rect x="6" y="2" width="12" height="20" rx="3" fill="currentColor"/><path d="M10.500 18.500h3" stroke="var(--key,#fff)"/></>,
   arrow: <path d="M4 12h15m-6-6 6 6-6 6"/>,
 }
 export function Icon({ name, size = 24 }: { name: string; size?: number }) {

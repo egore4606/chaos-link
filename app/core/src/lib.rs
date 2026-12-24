@@ -3,11 +3,13 @@
 pub mod diagnostics;
 pub mod directory;
 pub mod effects;
+pub mod footsteps;
 pub mod guard;
 pub mod hotkey;
 pub mod logging;
 pub mod migration;
 pub mod models;
+pub mod roach;
 pub mod room;
 pub mod server;
 pub mod storage;

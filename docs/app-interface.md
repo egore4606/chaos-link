@@ -6,7 +6,7 @@ This document defines the contract between the Rust / Tauri 2 backend (`app/src-
 
 1. **Single snapshot + event stream**: The backend owns 100% of business logic, timers, room state, cooldowns, validation, persistence, and OS integration. The UI renders exclusively from one typed `AppState` snapshot fetched via `get_app_state` and updated via the `app-state-changed` event.
 2. **Typed client**: All backend calls go through `app/ui/src/api.ts` (`export const api: AppApi`). Never call `invoke(...)` directly from components.
-3. **Browser mock for Linux design work**: When `app/ui` runs in a regular browser (`npm run dev` in `app/ui` on Linux or macOS without Tauri), `api.ts` automatically loads `app/ui/src/mock.ts`. It simulates every command and exposes `api.applyMockScenario(scenario)` with 13 presets covering every UI state (first-start consent, stopped, starting, online with guests, paused, reconnecting, error, elevated game warning, hotkey conflict, legacy Inno migration, update + corrupt file notices, the closing question, and the 3-second test countdown).
+3. **Browser mock for Linux design work**: When `app/ui` runs in a regular browser (`npm run dev` in `app/ui` on Linux or macOS without Tauri), `api.ts` automatically loads `app/ui/src/mock.ts`. It simulates every command and exposes `api.applyMockScenario(scenario)` with 14 presets covering every UI state (first-start consent, stopped, starting, online with guests, paused, reconnecting, error, elevated game warning, game in exclusive fullscreen, hotkey conflict, legacy Inno migration, update + corrupt file notices, the closing question, and the 3-second test countdown).
 4. **Localization**: All user-facing copy lives in two single-file dictionaries:
    - `app/ui/src/i18n/en.ts` (defines the `Dictionary` type)
    - `app/ui/src/i18n/ru.ts` (type-checked against `Dictionary`)
@@ -50,13 +50,15 @@ All commands are invoked via `app/ui/src/api.ts`. Argument keys follow Tauri's c
 | `emergency_stop` | — | `AppState` | Immediately cancels all active/pending effects, releases all held keys/mouse buttons/hooks/overlays, and pauses the room. Same action as the global emergency hotkey (`Ctrl+Shift+F12` by default). |
 | `regenerate_password` | — | `AppState` | Generates a new 8-character guest password, persists it via DPAPI, updates the invitation link, and disconnects all connected guests with WebSocket close code `1008` and reason `"Password changed"`. |
 | `copy_invitation_link` | — | `void` | Copies the current full invitation link (`https://chaos.egore4606.eu/join#room=<code>&key=<password>`) to the system clipboard. Fails if room is not online. |
+| `copy_admin_link` | — | `void` | Copies the link that opens the room with the host's rights (`…/join#room=<code>&admin=<secret>`). Fails if room is not online. |
+| `regenerate_admin_link` | — | `AppState` | Replaces the host's secret and disconnects the host's phones. |
 | `block_guest` | `{ guestId: string, seconds: number }` | `AppState` | Blocks/unblocks a connected guest by both name (case-insensitive) and IP (`/64` for IPv6). `seconds`: `30` (30 s), `-1` (until manually unblocked), `0` (unblock), or `1..3600`. |
 | `unblock_entry` | `{ blockId: string }` | `AppState` | Removes a stored block entry from `activeBlocks` (works even after the guest disconnected). |
 | `update_effect_config` | `{ effectId: EffectId, patch: EffectConfigPatch }` | `AppState` | Updates `enabled`, `cooldownSeconds` (`0..3600`), and/or `durationSeconds` (clamped to the effect's supported bounds) and persists settings. Disabled effects are removed from guest snapshots and rejected if triggered. |
 | `test_effect` | `{ effectId: EffectId }` | `AppState` | Starts a 3-second countdown (`pendingTest`), then executes the effect natively and records the outcome in the journal. Works even while the room is stopped. |
 | `cancel_test_effect` | — | `AppState` | Cancels an active 3-second effect test countdown before execution. |
 | `update_settings` | `{ patch: SettingsPatch }` | `AppState` | Updates any subset of `language`, `startWithWindows` (syncs HKCU `Run`), `autoStartRoom`, `closeToTray`, `emergencyHotkey` (validates and re-registers global Win32 hotkey), `checkUpdates`, `screamerImagesDir`, `screamerSoundsDir`. |
-| `open_screamer_folder` | `{ kind: 'images' \| 'sounds' }` | `void` | Creates the folder if missing and opens it in Windows Explorer. |
+| `open_screamer_folder` | `{ kind: 'images' \| 'sounds' \| 'ads' }` | `void` | Creates the folder if missing and opens it in Windows Explorer. |
 | `choose_screamer_folder` | `{ kind: 'images' \| 'sounds' }` | `AppState \| null` | Opens a native folder picker dialog; saves and returns updated state or `null` if cancelled. |
 | `refresh_screamer_counts` | — | `AppState` | Rescans configured screamer folders and updates `screamerFolders.imageCount` and `soundCount`. |
 | `export_diagnostics` | — | `string \| null` | Opens a native Save dialog and writes a `.zip` containing `diagnostics.json`, `settings-sanitized.json`, and rotated `logs/*.log` with all secrets/passwords redacted. Returns saved path or `null` if cancelled. |
@@ -80,7 +82,7 @@ Authoritative source: `app/ui/src/types.ts` (mirrors `app/core/src/models.rs` wi
 ### Core Enums & Unions
 
 - `Language`: `'ru' | 'en'`
-- `EffectId`: `'knife' | 'reload' | 'jump' | 'drop_weapon' | 'mouse_jerk' | 'hold_ctrl' | 'block_wasd' | 'block_lmb' | 'grenade_feet' | 'flash' | 'screamer'`
+- `EffectId`: `'knife' | 'reload' | 'jump' | 'drop_weapon' | 'mouse_jerk' | 'hold_ctrl' | 'block_wasd' | 'block_lmb' | 'grenade_feet' | 'flash' | 'screamer' | 'fake_ad' | 'roach' | 'swap_wasd' | 'keyhole' | 'message' | 'footsteps'`
 - `RoomStep`: `'starting_server' | 'starting_tunnel' | 'registering_room' | 'reconnecting_tunnel' | 're_registering_room'`
 - `RoomStatus`:
   - `{ kind: 'stopped' }`
@@ -99,15 +101,15 @@ export interface AppState {
   serverTime: number                  // Unix ms from backend for drift-free countdowns
   roomStatus: RoomStatus
   paused: boolean
-  invitation: InvitationInfo          // invitationUrl, roomCode, localRoom, guestPassword, tunnelUrl
-  guests: GuestInfo[]                 // id, name, joinedAt, lastActionAt, lastActionEffectId, blockedUntil, blockedPermanently
+  invitation: InvitationInfo          // invitationUrl, adminUrl, roomCode, localRoom, guestPassword, tunnelUrl
+  guests: GuestInfo[]                 // id, name, joinedAt, lastActionAt, lastActionEffectId, blockedUntil, blockedPermanently, isAdmin (the host's phone)
   activeBlocks: BlockEntry[]          // id, name, hasAddressBlock, blockedUntil, blockedPermanently
-  effects: EffectView[]               // all 11 effects: config + supportsDuration/bounds + nextAvailableAt + activeUntil
+  effects: EffectView[]               // all 17 effects: config + supportsDuration/bounds + nextAvailableAt + activeUntil
   pendingTest: PendingTestInfo | null // { effectId, executeAt } during 3-second countdown
   journal: JournalEntry[]             // newest-first, up to 500 entries
   settings: AppSettings               // persisted non-secret settings
   screamerFolders: ScreamerFoldersInfo // imagesDir, soundsDir, imageCount, soundCount
-  elevated: ElevatedStatus            // appIsElevated, foregroundIsElevated, foregroundProcess
+  elevated: ElevatedStatus            // appIsElevated, foregroundIsElevated, foregroundProcess, exclusiveFullscreen
   hotkey: HotkeyStatus                // shortcut, registered, conflict, error
   updateAvailable: UpdateInfo | null  // version, releaseUrl, publishedAt
   legacyMigration: LegacyMigrationInfo | null
@@ -131,3 +133,17 @@ The backend emits structured `RoomError.code` values so the UI renders localized
 ### Countdown Synchronization
 
 All timestamps (`serverTime`, `nextAvailableAt`, `activeUntil`, `blockedUntil`, `pendingTest.executeAt`, `joinedAt`, `lastActionAt`, `journal[].timestamp`) are Unix epoch milliseconds. Compute `offset = state.serverTime - Date.now()` on each snapshot and compare target timestamps against `Date.now() + offset` so countdowns remain accurate even if system clocks skew.
+
+---
+
+## The host's phone
+
+The website opens a WebSocket with `role=admin` and authorizes with the host's own secret, never with the friends' password. Snapshots for this role carry an extra `admin` part: `effects` (all 17 with settings), `blocks`, `invitationUrl` and `warning` (`gameIsElevated`, `exclusiveFullscreen` or `null`). Friends never receive it.
+
+Commands are `{ type: 'admin', action, … }`: `pause { paused }`, `stop`, `block { userId, seconds }`, `unblock { blockId }`, `effect { effectId, enabled?, cooldownSeconds?, durationSeconds? }`. From any other role they are refused with `admin_required`.
+
+The `message` effect needs `{ type: 'trigger', effectId: 'message', text }`. The text is reduced to one line of at most 80 characters without control and direction characters; an empty one is refused with `text_required`.
+
+## Drawing over a fullscreen game
+
+Windows shows no window above a game in exclusive fullscreen. For full-screen pictures the app minimizes the game, shows the picture and restores the game (`win32/fullscreen.rs`). The cockroach and the keyhole make no sense without the game behind them, so they fail with an explanation. In borderless mode nothing is minimized.

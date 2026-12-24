@@ -9,8 +9,9 @@ use chaos_link_core::directory::{
     DirectoryError, WithdrawOutcome,
 };
 use chaos_link_core::effects::{
-    all_effect_definitions, choose_screamer_media, count_screamer_media, mouse_jerk_delta,
-    EffectEngine, EffectTimings, InputBackend, KeyCode, MouseButton, OverlayHandle,
+    all_effect_definitions, choose_screamer_media, clean_message, count_screamer_media,
+    mouse_jerk_delta, EffectEngine, EffectTimings, InputBackend, KeyCode, Message, MouseButton,
+    OverlayHandle, MESSAGE_MAX_CHARS,
 };
 use chaos_link_core::guard::{ConnectionGuard, MessageBudget};
 use chaos_link_core::hotkey::{parse_hotkey, HotkeyError, HotkeyKey};
@@ -25,8 +26,9 @@ use chaos_link_core::room::{
 };
 use chaos_link_core::server::{start_room_server, RoomServerContext};
 use chaos_link_core::storage::{
-    delete_user_data, generate_directory_secret, generate_guest_password, generate_room_code,
-    load_or_initialize, load_secrets, save_settings, PlainSecretProtector, StoragePaths,
+    delete_user_data, generate_admin_password, generate_directory_secret, generate_guest_password,
+    generate_room_code, load_or_initialize, load_secrets, save_settings, PlainSecretProtector,
+    StoragePaths,
 };
 use chaos_link_core::updates::{parse_github_release, should_auto_check};
 use futures_util::{SinkExt, StreamExt};
@@ -48,7 +50,7 @@ use tokio_tungstenite::tungstenite::Message as TungMessage;
 use url::Url;
 
 // ---------------------------------------------------------------------------
-// Fake InputBackend for deterministic unit testing of all 11 effects
+// Fake InputBackend for deterministic unit testing of all effects
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,7 +61,11 @@ enum FakeAction {
     MouseDown(MouseButton),
     MouseUp(MouseButton),
     KeyBlockMask(u64),
-    MouseMoveBlocked(bool),
+    AllBlocked(bool),
+    RepeatKey(KeyCode),
+    Swapped(bool),
+    Show(&'static str),
+    Remaining(u32),
     LmbReleaseBlocked(bool),
     EnsureCs2,
     ShowFlash,
@@ -75,9 +81,12 @@ struct FakeBackendState {
     held_keys: BTreeMap<KeyCode, i32>,
     held_mouse: BTreeMap<MouseButton, i32>,
     blocked_mask: u64,
-    mouse_move_blocked: bool,
+    all_blocked: bool,
     lmb_release_blocked: bool,
     open_overlays: usize,
+    swapped: bool,
+    space_watched: bool,
+    space_presses: u32,
 }
 
 struct FakeInputBackend {
@@ -102,10 +111,21 @@ impl FakeInputBackend {
         (
             !any_held_key && !any_held_mouse,
             s.blocked_mask,
-            s.mouse_move_blocked,
-            s.lmb_release_blocked,
+            s.all_blocked,
+            s.lmb_release_blocked || s.swapped || s.space_watched,
             s.open_overlays,
         )
+    }
+
+    fn open(&self, name: &'static str) -> Box<dyn OverlayHandle> {
+        let mut s = self.state.lock().unwrap();
+        s.open_overlays += 1;
+        s.actions.push(FakeAction::Show(name));
+        Box::new(FakeOverlay {
+            is_flash: false,
+            state: Arc::clone(&self.state),
+            closed: false,
+        })
     }
 
     fn actions(&self) -> Vec<FakeAction> {
@@ -137,6 +157,11 @@ impl FakeOverlay {
 impl OverlayHandle for FakeOverlay {
     fn close(mut self: Box<Self>) {
         self.do_close();
+    }
+
+    fn set_remaining(&self, presses: u32) {
+        let mut s = self.state.lock().unwrap();
+        s.actions.push(FakeAction::Remaining(presses));
     }
 }
 
@@ -192,11 +217,61 @@ impl InputBackend for FakeInputBackend {
         Ok(())
     }
 
-    fn set_mouse_move_blocked(&self, blocked: bool) -> Result<(), String> {
+    fn set_all_input_blocked(&self, blocked: bool) -> Result<(), String> {
         let mut s = self.state.lock().unwrap();
-        s.mouse_move_blocked = blocked;
-        s.actions.push(FakeAction::MouseMoveBlocked(blocked));
+        s.all_blocked = blocked;
+        s.actions.push(FakeAction::AllBlocked(blocked));
         Ok(())
+    }
+
+    fn repeat_key(&self, key: KeyCode) -> Result<(), String> {
+        let mut s = self.state.lock().unwrap();
+        s.actions.push(FakeAction::RepeatKey(key));
+        Ok(())
+    }
+
+    fn set_movement_swapped(&self, swapped: bool) -> Result<(), String> {
+        let mut s = self.state.lock().unwrap();
+        s.swapped = swapped;
+        s.actions.push(FakeAction::Swapped(swapped));
+        Ok(())
+    }
+
+    fn set_space_watched(&self, watched: bool) {
+        self.state.lock().unwrap().space_watched = watched;
+    }
+
+    fn space_presses(&self) -> u32 {
+        self.state.lock().unwrap().space_presses
+    }
+
+    fn show_ad_overlay(
+        &self,
+        _image: Option<PathBuf>,
+        _sound: Option<PathBuf>,
+        remaining: u32,
+    ) -> Result<Box<dyn OverlayHandle>, String> {
+        let overlay = self.open("ad");
+        let mut s = self.state.lock().unwrap();
+        s.actions.push(FakeAction::Remaining(remaining));
+        Ok(overlay)
+    }
+
+    fn show_roach_overlay(&self, _seed: u64) -> Result<Box<dyn OverlayHandle>, String> {
+        Ok(self.open("roach"))
+    }
+
+    fn show_keyhole_overlay(&self) -> Result<Box<dyn OverlayHandle>, String> {
+        Ok(self.open("keyhole"))
+    }
+
+    fn show_message_overlay(&self, message: &Message) -> Result<Box<dyn OverlayHandle>, String> {
+        assert!(!message.text.is_empty() && !message.author.is_empty());
+        Ok(self.open("message"))
+    }
+
+    fn play_footsteps(&self, _seed: u64) -> Result<Box<dyn OverlayHandle>, String> {
+        Ok(self.open("footsteps"))
     }
 
     fn set_lmb_release_blocked(&self, blocked: bool) -> Result<(), String> {
@@ -249,8 +324,10 @@ impl InputBackend for FakeInputBackend {
         s.held_keys.clear();
         s.held_mouse.clear();
         s.blocked_mask = 0;
-        s.mouse_move_blocked = false;
+        s.all_blocked = false;
         s.lmb_release_blocked = false;
+        s.swapped = false;
+        s.space_watched = false;
         s.actions.push(FakeAction::ReleaseAll);
     }
 }
@@ -267,6 +344,8 @@ fn fast_timings() -> EffectTimings {
         grenade_throw_hold_ms: 10,
         grenade_after_throw_ms: 10,
         grenade_freeze_ms: 60,
+        key_repeat_ms: 10,
+        ad_poll_ms: 2,
         watchdog_margin_ms: 500,
     }
 }
@@ -326,7 +405,7 @@ fn room_cooldowns_pause_disabled_and_journal_limits() {
         43_000,
     );
     let ws = room.ws_snapshot(43_000);
-    assert_eq!(ws.effects.len(), 10);
+    assert_eq!(ws.effects.len(), 16);
     assert!(!ws.effects.iter().any(|e| e.id == EffectId::Screamer));
     assert_eq!(
         room.trigger_by_guest(&g1, "screamer", 43_100)
@@ -649,7 +728,7 @@ fn storage_corrupt_recovery_and_delete_all() {
     assert!(loaded.corrupt_files.is_empty());
     assert_eq!(loaded.settings.language, Language::Ru);
     assert!(!loaded.settings.consent_accepted);
-    assert_eq!(loaded.settings.effects.len(), 11);
+    assert_eq!(loaded.settings.effects.len(), 17);
     assert!(is_valid_directory_secret(&loaded.secrets.directory_secret));
 
     // Corrupt both files and reload -> both quarantined aside and replaced with defaults.
@@ -778,7 +857,7 @@ fn legacy_inno_migration_copies_verifies_and_never_deletes_sources() {
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-async fn all_11_effects_execute_and_release_cleanly() {
+async fn all_effects_execute_and_release_cleanly() {
     let backend = Arc::new(FakeInputBackend::new(true));
     let engine = EffectEngine::with_timings(backend.clone(), fast_timings());
 
@@ -797,11 +876,23 @@ async fn all_11_effects_execute_and_release_cleanly() {
     assert_eq!(picked_img.unwrap().file_name().unwrap(), "spooky.webp");
     assert_eq!(picked_snd.unwrap().file_name().unwrap(), "spooky.ogg");
 
-    assert_eq!(all_effect_definitions().len(), 11);
+    assert_eq!(all_effect_definitions().len(), 17);
+    let message = Message {
+        text: "Привет".into(),
+        author: "Егор".into(),
+    };
     for effect_id in EffectId::ALL {
         let epoch = engine.current_epoch();
         let outcome = engine
-            .execute(effect_id, 40, 12345, &img_dir, &snd_dir, epoch)
+            .execute_with(
+                effect_id,
+                40,
+                12345,
+                &img_dir,
+                &snd_dir,
+                epoch,
+                Some(&message),
+            )
             .await;
         assert_eq!(
             outcome.status, "executed",
@@ -834,7 +925,7 @@ async fn all_11_effects_execute_and_release_cleanly() {
 }
 
 #[tokio::test]
-async fn the_grenade_keeps_the_player_in_place_until_after_the_throw() {
+async fn the_player_can_only_watch_the_grenade() {
     let backend = Arc::new(FakeInputBackend::new(true));
     let engine = Arc::new(EffectEngine::with_timings(
         backend.clone(),
@@ -843,15 +934,6 @@ async fn the_grenade_keeps_the_player_in_place_until_after_the_throw() {
             ..fast_timings()
         },
     ));
-    let walking = [
-        KeyCode::W,
-        KeyCode::A,
-        KeyCode::S,
-        KeyCode::D,
-        KeyCode::Space,
-    ]
-    .iter()
-    .fold(0u64, |mask, key| mask | key.bit());
     let run = |engine: &Arc<EffectEngine>| {
         let engine = Arc::clone(engine);
         tokio::spawn(async move {
@@ -872,36 +954,23 @@ async fn the_grenade_keeps_the_player_in_place_until_after_the_throw() {
 
     let task = run(&engine);
     let thrown_at = wait_for_throw().await;
-
-    // After the throw the mouse and the weapon keys come back, walking does not.
     tokio::time::sleep(Duration::from_millis(100)).await;
-    let (nothing_held, mask, mouse_blocked, _, _) = backend.snapshot_clean();
-    assert!(nothing_held && !mouse_blocked);
-    assert_eq!(mask & walking, walking);
-    assert_eq!(mask & (KeyCode::Num1.bit() | KeyCode::Q.bit()), 0);
+    let (nothing_held, _, all_blocked, _, _) = backend.snapshot_clean();
+    assert!(nothing_held && all_blocked);
 
     assert_eq!(task.await.unwrap().status, "executed");
     assert!(thrown_at.elapsed() >= Duration::from_millis(380));
     assert_eq!(backend.snapshot_clean(), (true, 0, false, false, 0));
 
-    // Walking was already impossible when the grenade was taken out, and stayed so to the end.
+    // Blocked once before the first key, unblocked once after the last one.
     let actions = backend.actions();
-    let equip = actions
+    assert_eq!(actions.first(), Some(&FakeAction::AllBlocked(true)));
+    assert_eq!(actions.last(), Some(&FakeAction::AllBlocked(false)));
+    let changes = actions
         .iter()
-        .position(|a| *a == FakeAction::KeyDown(KeyCode::Num4))
-        .unwrap();
-    let masks = |part: &[FakeAction]| -> Vec<u64> {
-        part.iter()
-            .filter_map(|a| match a {
-                FakeAction::KeyBlockMask(mask) => Some(mask & walking),
-                _ => None,
-            })
-            .collect()
-    };
-    assert_eq!(masks(&actions[..equip]).last(), Some(&walking));
-    let after = masks(&actions[equip..]);
-    assert_eq!(after.iter().filter(|mask| **mask != walking).count(), 1);
-    assert_eq!(after.last(), Some(&0));
+        .filter(|a| matches!(a, FakeAction::AllBlocked(_)))
+        .count();
+    assert_eq!(changes, 2);
 
     // The emergency stop must not wait for the freeze.
     backend.state.lock().unwrap().actions.clear();
@@ -910,6 +979,175 @@ async fn the_grenade_keeps_the_player_in_place_until_after_the_throw() {
     engine.cancel_all();
     assert_eq!(task.await.unwrap().status, "failed");
     assert_eq!(backend.snapshot_clean(), (true, 0, false, false, 0));
+}
+
+#[tokio::test]
+async fn crouching_survives_the_players_own_ctrl() {
+    let backend = Arc::new(FakeInputBackend::new(true));
+    let engine = EffectEngine::with_timings(backend.clone(), fast_timings());
+    let dir = TempDir::new().unwrap();
+    let ep = engine.current_epoch();
+    let outcome = engine
+        .execute(EffectId::HoldCtrl, 100, 1, dir.path(), dir.path(), ep)
+        .await;
+    assert_eq!(outcome.status, "executed");
+    let actions = backend.actions();
+    let at = |wanted: FakeAction| actions.iter().position(|a| *a == wanted).unwrap();
+    let block = at(FakeAction::KeyBlockMask(KeyCode::LCtrl.bit()));
+    assert!(block < at(FakeAction::KeyDown(KeyCode::LCtrl)));
+    let repeats = actions
+        .iter()
+        .filter(|a| **a == FakeAction::RepeatKey(KeyCode::LCtrl))
+        .count();
+    assert!(repeats >= 3, "Ctrl was repeated {repeats} times");
+    assert_eq!(backend.snapshot_clean(), (true, 0, false, false, 0));
+}
+
+#[tokio::test]
+async fn the_ad_goes_away_after_five_presses_of_space() {
+    let backend = Arc::new(FakeInputBackend::new(true));
+    // Presses from before the ad do not count.
+    backend.state.lock().unwrap().space_presses = 40;
+    let engine = Arc::new(EffectEngine::with_timings(backend.clone(), fast_timings()));
+    let worker = Arc::clone(&engine);
+    let started = Instant::now();
+    let task = tokio::spawn(async move {
+        let dir = TempDir::new().unwrap();
+        let ep = worker.current_epoch();
+        worker
+            .execute(EffectId::FakeAd, 20_000, 1, dir.path(), dir.path(), ep)
+            .await
+    });
+    for _ in 0..5 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(backend.snapshot_clean().4, 1);
+        backend.state.lock().unwrap().space_presses += 1;
+    }
+    assert_eq!(task.await.unwrap().status, "executed");
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let shown: Vec<u32> = backend
+        .actions()
+        .into_iter()
+        .filter_map(|a| match a {
+            FakeAction::Remaining(left) => Some(left),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, [5, 4, 3, 2, 1]);
+    assert_eq!(backend.snapshot_clean(), (true, 0, false, false, 0));
+}
+
+#[tokio::test]
+async fn two_mirrored_legs_effects_end_together() {
+    let backend = Arc::new(FakeInputBackend::new(true));
+    let engine = EffectEngine::with_timings(backend.clone(), fast_timings());
+    let dir = TempDir::new().unwrap();
+    let ep = engine.current_epoch();
+    let run = |ms| engine.execute(EffectId::SwapWasd, ms, 1, dir.path(), dir.path(), ep);
+    tokio::join!(run(40), run(120), async {
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert!(backend.state.lock().unwrap().swapped);
+    });
+    assert!(!backend.state.lock().unwrap().swapped);
+}
+
+#[test]
+fn messages_are_cleaned_before_they_reach_the_screen() {
+    assert_eq!(
+        clean_message("  Привет,\n\t Макс! ").as_deref(),
+        Some("Привет, Макс!")
+    );
+    assert_eq!(
+        clean_message("a\u{202E}b\u{0}c\u{200B}").as_deref(),
+        Some("abc")
+    );
+    assert_eq!(clean_message(" \n\u{200B} "), None);
+    let long = "ы".repeat(500);
+    assert_eq!(
+        clean_message(&long).unwrap().chars().count(),
+        MESSAGE_MAX_CHARS
+    );
+}
+
+#[test]
+fn the_host_controls_the_room_from_a_phone() {
+    let defaults = AppSettings::default_with(Language::Ru, "K7M2".into(), "".into(), "".into());
+    let room = RoomCoordinator::new("K7M2".into(), "PASS1234".into(), defaults.effects);
+    let secret = generate_admin_password();
+
+    // Without a password of its own the role does not exist, not even with an empty one.
+    assert!(!room.can_connect("K7M2", "admin", ""));
+    room.set_admin_password(secret.clone(), 1_000);
+    assert!(room.can_connect("K7M2", "admin", &secret));
+    assert!(!room.can_connect("K7M2", "admin", "PASS1234"));
+    assert!(!room.can_connect("K7M2", "controller", &secret));
+
+    let (tx_host, mut rx_host) = mpsc::channel(64);
+    let (tx_guest, mut rx_guest) = mpsc::channel(64);
+    let host = room
+        .add_connection("Хозяин".into(), None, tx_host, true, 1_000)
+        .unwrap();
+    let guest = room
+        .add_guest("Макс".into(), Some("10.0.0.2".into()), tx_guest, 1_000)
+        .unwrap();
+    room.set_host_info(Some("https://chaos.example/join#x".into()), None, 1_100);
+
+    let last = |rx: &mut mpsc::Receiver<OutboundWsMessage>| {
+        let mut last = None;
+        while let Ok(message) = rx.try_recv() {
+            if let OutboundWsMessage::Text(text) = message {
+                last = Some(serde_json::from_str::<serde_json::Value>(&text).unwrap());
+            }
+        }
+        last.unwrap()
+    };
+    let for_host = last(&mut rx_host);
+    assert_eq!(for_host["admin"]["effects"].as_array().unwrap().len(), 17);
+    assert_eq!(
+        for_host["admin"]["invitationUrl"],
+        "https://chaos.example/join#x"
+    );
+    let for_guest = last(&mut rx_guest);
+    assert!(for_guest.get("admin").is_none());
+    assert!(!for_guest.to_string().contains("join#x"));
+
+    // The host cannot lock themselves out.
+    assert!(room.block_guest(&host, 60, "Хозяин", 2_000).is_err());
+    assert!(room.block_guest(&guest, 60, "Хозяин", 2_000).is_ok());
+
+    // A new password for guests leaves the host's phone connected, a new link does not.
+    room.change_guest_password("OTHER999".into());
+    assert_eq!(room.controller_count(), 1);
+    room.set_admin_password(generate_admin_password(), 3_000);
+    assert_eq!(room.controller_count(), 0);
+}
+
+#[test]
+fn a_message_needs_text_and_shows_up_in_the_journal() {
+    let defaults = AppSettings::default_with(Language::Ru, "K7M2".into(), "".into(), "".into());
+    let room = RoomCoordinator::new("K7M2".into(), "PASS1234".into(), defaults.effects);
+    let (tx, _rx) = mpsc::channel(64);
+    let guest = room.add_guest("Макс".into(), None, tx, 1_000).unwrap();
+    for empty in [None, Some("  \n")] {
+        let refused = room
+            .trigger_with_text(&guest, "message", empty, 1_000)
+            .unwrap_err();
+        assert_eq!(refused.code, "text_required");
+    }
+    // The refusal must not have started the cooldown.
+    let accepted = room
+        .trigger_with_text(&guest, "message", Some(" Обернись \n"), 1_000)
+        .unwrap();
+    assert_eq!(accepted.text.as_deref(), Some("Обернись"));
+    assert!(room
+        .journal_view()
+        .iter()
+        .any(|entry| entry.effect_label == "Послание: Обернись"));
+    // Text for another button is ignored.
+    let jump = room
+        .trigger_with_text(&guest, "jump", Some("x"), 1_000)
+        .unwrap();
+    assert_eq!(jump.text, None);
 }
 
 #[tokio::test]
@@ -1161,6 +1399,7 @@ async fn live_ws_server_endpoints_security_and_protocol() {
                 );
             });
         }),
+        on_admin: Arc::new(|_| {}),
         on_state_changed: Arc::new(|| {}),
     });
 
@@ -1273,7 +1512,7 @@ async fn live_ws_server_endpoints_security_and_protocol() {
     assert_eq!(snap["type"], "snapshot");
     assert_eq!(snap["roomCode"], "K7M2");
     assert_eq!(snap["agentConnected"], true);
-    assert_eq!(snap["effects"].as_array().unwrap().len(), 11);
+    assert_eq!(snap["effects"].as_array().unwrap().len(), 17);
 
     // Controller sending pause receives admin_required error
     ws.send(TungMessage::Text(
@@ -1347,6 +1586,7 @@ async fn guests_leave_the_list_at_once_even_if_the_phone_just_vanishes() {
         guard: Arc::new(ConnectionGuard::new(None, false)),
         directory_secret: None,
         on_trigger: Arc::new(|_| {}),
+        on_admin: Arc::new(|_| {}),
         on_state_changed: Arc::new(|| {}),
     });
     let (_stop, rx_stop) = watch::channel(false);
@@ -1408,7 +1648,7 @@ fn settings_from_another_version_keep_their_values() {
     assert_eq!(loaded.settings.language, Language::En);
     assert!(loaded.settings.consent_accepted);
     assert_eq!(loaded.settings.local_room, "ABCD");
-    assert_eq!(loaded.settings.effects.len(), 11);
+    assert_eq!(loaded.settings.effects.len(), 17);
     assert!(!loaded.settings.effects[&EffectId::Jump].enabled);
     assert_eq!(loaded.settings.emergency_hotkey, "Ctrl+Shift+F12");
     assert!(!loaded.settings.screamer_images_dir.is_empty());

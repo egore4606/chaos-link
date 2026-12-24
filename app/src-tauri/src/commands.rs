@@ -48,6 +48,16 @@ pub fn copy_invitation_link(ctrl: State<'_, SharedController>) -> Result<(), Str
 }
 
 #[tauri::command]
+pub fn copy_admin_link(ctrl: State<'_, SharedController>) -> Result<(), String> {
+    ctrl.copy_admin_link()
+}
+
+#[tauri::command]
+pub fn regenerate_admin_link(ctrl: State<'_, SharedController>) -> Result<AppState, String> {
+    ctrl.regenerate_admin_link()
+}
+
+#[tauri::command]
 pub fn block_guest(
     ctrl: State<'_, SharedController>,
     guest_id: String,

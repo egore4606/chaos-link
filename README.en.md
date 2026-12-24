@@ -24,9 +24,15 @@ Too much fun? `Ctrl+Shift+F12` releases every key, clears the screen and pauses 
 
 | Group | Effects |
 | --- | --- |
-| Movement | Jump, crouch, block WASD |
+| Movement | Jump, crouch, block WASD, drunk legs |
 | Weapon | Reload, pull out the knife, drop the weapon, hold left click, grenade at your feet |
-| Screen and mouse | Jerk the aim, white flash, jumpscare |
+| Screen and pranks | Jerk the aim, white flash, jumpscare, ad, cockroach, keyhole, message, footsteps behind you |
+
+Seven jumpscares are included, your own pictures and sounds go into a folder. To pause the room and block friends without leaving the game, press “Control from your phone” and scan the code.
+
+**CS2 setting:** choose “Fullscreen Windowed” in the video settings. In exclusive fullscreen Windows draws nothing on top of the game, so the flash, jumpscare, ad and message minimize it for a few seconds, and the cockroach and the keyhole do not work.
+
+**Administrator rights** are not needed while Steam and CS2 are started normally.
 
 Each effect can be turned off, given its own break and duration, and tried on yourself. Breaks are shared by all friends. Jumpscare pictures and sounds come from your own folders.
 

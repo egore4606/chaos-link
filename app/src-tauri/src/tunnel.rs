@@ -1,13 +1,14 @@
 use chaos_link_core::directory::{
-    build_invitation_url, extract_tunnel_url, is_valid_directory_secret, retry_delay_for_failure,
-    validate_directory_url, DirectoryClient, DirectoryError, DIRECTORY_RENEW_SECONDS,
+    build_admin_url, build_invitation_url, extract_tunnel_url, is_valid_directory_secret,
+    retry_delay_for_failure, validate_directory_url, DirectoryClient, DirectoryError,
+    DIRECTORY_RENEW_SECONDS,
 };
 use chaos_link_core::guard::ConnectionGuard;
 use chaos_link_core::logging::RotatingLogWriter;
 use chaos_link_core::models::{InvitationInfo, RoomError, RoomStatus, RoomStep};
 use chaos_link_core::room::{now_unix_ms, RoomCoordinator};
 use chaos_link_core::server::{
-    start_room_server, RoomServerContext, StateChangedHandler, TriggerHandler,
+    start_room_server, AdminHandler, RoomServerContext, StateChangedHandler, TriggerHandler,
 };
 use chaos_link_core::storage::{write_atomic, StoragePaths};
 use serde::Serialize;
@@ -39,6 +40,8 @@ pub struct RoomLaunchConfig {
 pub struct LiveRoomSnapshot {
     pub status: RoomStatus,
     pub invitation: InvitationInfo,
+    /// Only the finished link for the host's phone leaves the app.
+    pub admin_password: String,
     pub local_port: Option<u16>,
 }
 
@@ -82,6 +85,7 @@ pub fn spawn_room_supervisor(
     logger: Arc<RotatingLogWriter>,
     live_state: Arc<Mutex<LiveRoomSnapshot>>,
     on_trigger: TriggerHandler,
+    on_admin: AdminHandler,
     on_state_changed: StateChangedHandler,
 ) -> RoomSupervisor {
     let (stop_tx, stop_rx) = watch::channel(false);
@@ -92,6 +96,7 @@ pub fn spawn_room_supervisor(
             logger,
             live_state,
             on_trigger,
+            on_admin,
             on_state_changed,
             stop_rx,
         )
@@ -167,6 +172,7 @@ async fn run_room_loop(
     logger: Arc<RotatingLogWriter>,
     live_state: Arc<Mutex<LiveRoomSnapshot>>,
     on_trigger: TriggerHandler,
+    on_admin: AdminHandler,
     on_state_changed: StateChangedHandler,
     mut stop_rx: watch::Receiver<bool>,
 ) {
@@ -237,6 +243,7 @@ async fn run_room_loop(
         };
         s.invitation.tunnel_url = None;
         s.invitation.invitation_url = None;
+        s.invitation.admin_url = None;
         s.invitation.room_code = None;
         s.local_port = None;
     });
@@ -252,6 +259,7 @@ async fn run_room_loop(
         guard,
         directory_secret: Some(config.directory_secret.clone()),
         on_trigger,
+        on_admin,
         on_state_changed: Arc::clone(&on_state_changed),
     });
 
@@ -495,6 +503,7 @@ async fn run_room_loop(
                                 let pw = s.invitation.guest_password.clone();
                                 s.invitation.room_code = Some(reg.code.clone());
                                 s.invitation.invitation_url = Some(build_invitation_url(&reg.join_url, &pw));
+                                s.invitation.admin_url = Some(build_admin_url(&reg.join_url, &s.admin_password));
                                 s.invitation.tunnel_url = Some(tunnel_url.clone());
                                 if !matches!(s.status, RoomStatus::Online { .. }) {
                                     s.status = RoomStatus::Online { started_at: now_unix_ms() };
@@ -605,6 +614,7 @@ async fn run_room_loop(
         }
         s.invitation.tunnel_url = None;
         s.invitation.invitation_url = None;
+        s.invitation.admin_url = None;
         s.local_port = None;
     });
     logger.log_line("INFO", "room", "Room stopped cleanly");

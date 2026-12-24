@@ -1,24 +1,28 @@
-use chaos_link_core::effects::OverlayHandle;
+use chaos_link_core::effects::{Message, OverlayHandle};
+use chaos_link_core::footsteps::{mix_footsteps, FOOTSTEP_RATE};
 use image::codecs::gif::GifDecoder;
 use image::codecs::webp::WebPDecoder;
 use image::imageops::FilterType;
 use image::{AnimationDecoder, DynamicImage, RgbaImage};
-use rodio::{Decoder, OutputStream, Sink};
+use rodio::buffer::SamplesBuffer;
+use rodio::{Decoder, OutputStream, Sink, Source};
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Cursor, Read, Seek};
 use std::mem::{size_of, zeroed};
 use std::path::{Path, PathBuf};
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once};
 use std::thread::JoinHandle;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect,
-    GetMonitorInfoW, InvalidateRect, MonitorFromWindow, SelectObject, SetBkMode, SetStretchBltMode,
-    SetTextColor, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, DT_CENTER,
-    DT_SINGLELINE, DT_VCENTER, FW_BOLD, HALFTONE, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
-    PAINTSTRUCT, SRCCOPY, TRANSPARENT,
+    BeginPaint, CombineRgn, CreateEllipticRgn, CreateFontW, CreatePolygonRgn, CreateRectRgn,
+    CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect, GetMonitorInfoW, InvalidateRect,
+    MonitorFromWindow, SelectObject, SetBkMode, SetStretchBltMode, SetTextColor, SetWindowRgn,
+    StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, DT_CALCRECT, DT_CENTER,
+    DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, FW_BOLD, HALFTONE, HDC,
+    MONITORINFO, MONITOR_DEFAULTTOPRIMARY, PAINTSTRUCT, RGN_DIFF, RGN_OR, SRCCOPY, TRANSPARENT,
+    WINDING,
 };
 use windows_sys::Win32::System::Diagnostics::Debug::Beep;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -28,13 +32,42 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     RegisterClassExW, SetLayeredWindowAttributes, SetTimer, SetWindowLongPtrW, SetWindowPos,
     ShowWindow, TranslateMessage, GWLP_USERDATA, HTTRANSPARENT, HWND_TOPMOST, LWA_ALPHA,
     MA_NOACTIVATE, MSG, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WM_CLOSE, WM_DESTROY,
-    WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_NCHITTEST, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    WM_DISPLAYCHANGE, WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_NCHITTEST, WM_PAINT, WM_TIMER,
+    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 
+use crate::win32::fullscreen::{refuse_in_exclusive_fullscreen, take_foreground, GameSuspension};
 use crate::win32::system::to_wide;
 
-const OVERLAY_CLASS_NAME: &str = "ChaosLinkOverlayWindow_v1";
+/// The built-in parody: two pictures that take turns, and a voice.
+const AD_PICTURES: [&[u8]; 2] = [
+    include_bytes!("../../media/ad-a.png"),
+    include_bytes!("../../media/ad-b.png"),
+];
+const AD_VOICE: &[u8] = include_bytes!("../../media/ad.ogg");
+const AD_BLINK_MS: u32 = 700;
+
+/// Single steps on concrete, public domain.
+const FOOTSTEPS: [&[u8]; 6] = [
+    include_bytes!("../../media/step-1.ogg"),
+    include_bytes!("../../media/step-2.ogg"),
+    include_bytes!("../../media/step-3.ogg"),
+    include_bytes!("../../media/step-4.ogg"),
+    include_bytes!("../../media/step-5.ogg"),
+    include_bytes!("../../media/step-6.ogg"),
+];
+/// Longer than the longest setting; the effect stops the sound itself.
+const FOOTSTEPS_SECONDS: f32 = 21.0;
+
+/// Colours as 0x00BBGGRR: muted gold, paper and night of the app.
+const GOLD: u32 = 0x004C_B4E0;
+const PAPER: u32 = 0x00C2_E3EF;
+const NIGHT: u32 = 0x0033_1D22;
+/// The game shimmers through the message a little.
+const MESSAGE_ALPHA: u8 = 232;
+
+pub(super) const OVERLAY_CLASS_NAME: &str = "ChaosLinkOverlayWindow_v1";
 const ANIMATION_TIMER_ID: usize = 1;
 const MAX_ANIM_FRAMES: usize = 90;
 const MAX_RENDER_WIDTH: u32 = 1920;
@@ -45,9 +78,9 @@ const MAX_ANIM_WIDTH: u32 = 768;
 const MAX_ANIM_HEIGHT: u32 = 432;
 
 static REGISTER_CLASS_ONCE: Once = Once::new();
-static ACTIVE_OVERLAY_HWNDS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+pub(super) static ACTIVE_OVERLAY_HWNDS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 
-fn register_overlay_class() {
+pub(super) fn register_overlay_class() {
     REGISTER_CLASS_ONCE.call_once(|| {
         // SAFETY: Registers our process-local Win32 overlay window class once.
         unsafe {
@@ -90,12 +123,20 @@ pub fn close_all_overlays() {
 }
 
 /// Returns the full monitor rectangle hosting the current foreground window.
-fn foreground_monitor_rect() -> RECT {
+pub(super) fn foreground_monitor_rect() -> RECT {
     // SAFETY: `GetForegroundWindow` and `MonitorFromWindow` accept null and return the
     // primary monitor fallback (`MONITOR_DEFAULTTOPRIMARY`).
     unsafe {
-        let fg = GetForegroundWindow();
-        let monitor = MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY);
+        monitor_rect(MonitorFromWindow(
+            GetForegroundWindow(),
+            MONITOR_DEFAULTTOPRIMARY,
+        ))
+    }
+}
+
+fn monitor_rect(monitor: *mut core::ffi::c_void) -> RECT {
+    // SAFETY: A stale monitor handle makes the call fail, which the fallback covers.
+    unsafe {
         let mut info: MONITORINFO = zeroed();
         info.cbSize = size_of::<MONITORINFO>() as u32;
         if GetMonitorInfoW(monitor, &mut info) != 0 {
@@ -108,6 +149,24 @@ fn foreground_monitor_rect() -> RECT {
                 bottom: 1080,
             }
         }
+    }
+}
+
+/// Where to draw and how the window behaves there.
+struct Stage {
+    screen: RECT,
+    /// Set while the game is minimized. The overlay then owns the screen and the keyboard, so
+    /// that key presses and clicks do not reach the desktop.
+    suspension: Option<GameSuspension>,
+}
+
+impl Stage {
+    fn prepare() -> Self {
+        let suspension = GameSuspension::begin();
+        let screen = suspension
+            .as_ref()
+            .map_or_else(foreground_monitor_rect, |game| monitor_rect(game.monitor()));
+        Self { screen, suspension }
     }
 }
 
@@ -126,6 +185,21 @@ enum OverlayContent {
         frames: Vec<DecodedFrame>,
         current: usize,
     },
+    Ad {
+        frames: Vec<DecodedFrame>,
+        current: usize,
+        remaining: Arc<AtomicU32>,
+    },
+    Keyhole,
+    Message(Message),
+}
+
+/// What a window owns: read by its window procedure through `GWLP_USERDATA`.
+struct WindowState {
+    content: OverlayContent,
+    solid: bool,
+    /// The picture inside a larger window, in window coordinates.
+    inner: Option<RECT>,
 }
 
 fn rgba_to_cover_bgra(img: &RgbaImage, target_w: u32, target_h: u32) -> DecodedFrame {
@@ -220,6 +294,191 @@ fn decode_screamer_frames(path: &Path, target_w: u32, target_h: u32) -> Option<V
     Some(vec![rgba_to_cover_bgra(&rgba, target_w, target_h)])
 }
 
+fn draw_frame(hdc: HDC, frame: &DecodedFrame, rect: &RECT) {
+    let bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: frame.width,
+            biHeight: -frame.height, // top-down DIB
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            biSizeImage: 0,
+            biXPelsPerMeter: 0,
+            biYPelsPerMeter: 0,
+            biClrUsed: 0,
+            biClrImportant: 0,
+        },
+        // SAFETY: `RGBQUAD` is plain data and unused for 32-bit pictures.
+        bmiColors: [unsafe { zeroed() }],
+    };
+    // SAFETY: `frame.bgra` holds exactly `width * height * 4` bytes.
+    unsafe {
+        SetStretchBltMode(hdc, HALFTONE);
+        StretchDIBits(
+            hdc,
+            rect.left,
+            rect.top,
+            (rect.right - rect.left).max(1),
+            (rect.bottom - rect.top).max(1),
+            0,
+            0,
+            frame.width,
+            frame.height,
+            frame.bgra.as_ptr().cast(),
+            &bmi,
+            DIB_RGB_COLORS,
+            SRCCOPY,
+        );
+    }
+}
+
+fn draw_close_hint(hdc: HDC, rect: &mut RECT, remaining: u32) {
+    let mut text = to_wide(&format!("ПРОБЕЛ (SPACE) × {remaining}"));
+    let font_name = to_wide("Segoe UI");
+    // SAFETY: Every GDI object created here is deselected and deleted before returning, and
+    // `text` is NUL-terminated, as the length -1 requires.
+    unsafe {
+        let brush = CreateSolidBrush(NIGHT);
+        FillRect(hdc, rect, brush);
+        DeleteObject(brush.cast());
+        SetBkMode(hdc, TRANSPARENT as i32);
+        SetTextColor(hdc, GOLD);
+        let height = (rect.bottom - rect.top).max(20) * 6 / 10;
+        let font = CreateFontW(
+            -height,
+            0,
+            0,
+            0,
+            FW_BOLD as i32,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            font_name.as_ptr(),
+        );
+        let old = SelectObject(hdc, font.cast());
+        DrawTextW(
+            hdc,
+            text.as_mut_ptr(),
+            -1,
+            rect,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        );
+        SelectObject(hdc, old);
+        DeleteObject(font.cast());
+    }
+}
+
+/// Draws text in the largest size that fits and returns nothing: `font_px` is the upper limit.
+fn draw_fitted(hdc: HDC, text: &str, area: &RECT, font_px: i32, color: u32, one_line: bool) {
+    let mut wide = to_wide(text);
+    let font_name = to_wide("Segoe UI");
+    let (width, height) = (area.right - area.left, area.bottom - area.top);
+    let mut size = font_px.max(16);
+    // SAFETY: Fonts are deselected and deleted in every turn of the loop, `wide` is
+    // NUL-terminated, as the length -1 requires.
+    unsafe {
+        SetBkMode(hdc, TRANSPARENT as i32);
+        SetTextColor(hdc, color);
+        loop {
+            let font = CreateFontW(
+                -size,
+                0,
+                0,
+                0,
+                FW_BOLD as i32,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                font_name.as_ptr(),
+            );
+            let old = SelectObject(hdc, font.cast());
+            // User text must not turn "&" into an underline.
+            let format = DT_CENTER
+                | DT_NOPREFIX
+                | if one_line {
+                    DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS
+                } else {
+                    DT_WORDBREAK
+                };
+            let mut needed = RECT {
+                left: 0,
+                top: 0,
+                right: width,
+                bottom: 0,
+            };
+            DrawTextW(
+                hdc,
+                wide.as_mut_ptr(),
+                -1,
+                &mut needed,
+                format | DT_CALCRECT,
+            );
+            let fits = needed.right <= width && needed.bottom <= height;
+            let done = fits || size <= 16;
+            if done {
+                let mut target = *area;
+                if !one_line {
+                    target.top += ((height - needed.bottom) / 2).max(0);
+                }
+                DrawTextW(hdc, wide.as_mut_ptr(), -1, &mut target, format);
+            }
+            SelectObject(hdc, old);
+            DeleteObject(font.cast());
+            if done {
+                return;
+            }
+            size = (size * 9 / 10).max(16);
+        }
+    }
+}
+
+fn fill(hdc: HDC, rect: &RECT, color: u32) {
+    // SAFETY: Creates and immediately deletes a solid brush.
+    unsafe {
+        let brush = CreateSolidBrush(color);
+        FillRect(hdc, rect, brush);
+        DeleteObject(brush.cast());
+    }
+}
+
+/// Cuts a keyhole out of the middle of the window. Around it nothing is visible.
+fn cut_keyhole(hwnd: HWND, width: i32, height: i32) {
+    let (cx, cy) = (width / 2, height / 2);
+    let radius = height * 13 / 100;
+    let foot = [
+        (cx - radius * 40 / 100, cy + radius * 70 / 100),
+        (cx + radius * 40 / 100, cy + radius * 70 / 100),
+        (cx + radius * 85 / 100, cy + radius * 260 / 100),
+        (cx - radius * 85 / 100, cy + radius * 260 / 100),
+    ]
+    .map(|(x, y)| POINT { x, y });
+    // SAFETY: The helper regions are deleted here. The window owns `whole` after
+    // `SetWindowRgn` succeeds; otherwise it is deleted as well.
+    unsafe {
+        let whole = CreateRectRgn(0, 0, width, height);
+        let hole = CreateEllipticRgn(cx - radius, cy - radius, cx + radius, cy + radius);
+        let leg = CreatePolygonRgn(foot.as_ptr(), foot.len() as i32, WINDING);
+        CombineRgn(hole, hole, leg, RGN_OR);
+        CombineRgn(whole, whole, hole, RGN_DIFF);
+        DeleteObject(leg.cast());
+        DeleteObject(hole.cast());
+        if SetWindowRgn(hwnd, whole, 1) == 0 {
+            DeleteObject(whole.cast());
+        }
+    }
+}
+
 unsafe extern "system" fn overlay_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -229,13 +488,31 @@ unsafe extern "system" fn overlay_wnd_proc(
     match msg {
         WM_ERASEBKGND => 1,
         // Clicks go to the game underneath, and the overlay never takes the focus.
-        WM_NCHITTEST => HTTRANSPARENT as LRESULT,
+        WM_NCHITTEST if !is_solid(hwnd) => HTTRANSPARENT as LRESULT,
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
+        // The desktop got its own resolution back after the game had left the screen.
+        WM_DISPLAYCHANGE if is_solid(hwnd) => {
+            // SAFETY: Moves our own window over the monitor it is on.
+            unsafe {
+                let screen = monitor_rect(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY));
+                SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    screen.left,
+                    screen.top,
+                    screen.right - screen.left,
+                    screen.bottom - screen.top,
+                    SWP_NOACTIVATE,
+                );
+                InvalidateRect(hwnd, ptr::null(), 0);
+            }
+            0
+        }
         WM_PAINT => {
             // SAFETY: Standard Win32 `BeginPaint` / `EndPaint` pair inside `WM_PAINT`.
             let mut ps: PAINTSTRUCT = unsafe { zeroed() };
             let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
-            let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const OverlayContent;
+            let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const WindowState;
             // Always draw the whole window: scaling the picture into a partial update region would
             // squash it.
             let mut rect: RECT = ps.rcPaint;
@@ -244,17 +521,34 @@ unsafe extern "system" fn overlay_wnd_proc(
             }
 
             if !ptr.is_null() {
-                // SAFETY: `GWLP_USERDATA` stores a valid pointer to `OverlayContent` owned by
+                // SAFETY: `GWLP_USERDATA` stores a valid pointer to `WindowState` owned by
                 // this window thread for the entire lifetime of `hwnd` until `WM_DESTROY`.
-                let content = unsafe { &*ptr };
-                match content {
-                    OverlayContent::Flash => {
-                        // SAFETY: Creates and immediately deletes a solid white brush.
-                        unsafe {
-                            let brush = CreateSolidBrush(0x00FF_FFFF);
-                            FillRect(hdc, &rect, brush);
-                            DeleteObject(brush.cast());
-                        }
+                let state = unsafe { &*ptr };
+                if let Some(inner) = state.inner {
+                    fill(hdc, &rect, NIGHT);
+                    rect = inner;
+                }
+                match &state.content {
+                    OverlayContent::Flash => fill(hdc, &rect, 0x00FF_FFFF),
+                    OverlayContent::Keyhole => fill(hdc, &rect, 0),
+                    OverlayContent::Message(message) => {
+                        fill(hdc, &rect, NIGHT);
+                        let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
+                        let area = |top: i32, bottom: i32| RECT {
+                            left: rect.left + w * 8 / 100,
+                            top: rect.top + h * top / 100,
+                            right: rect.right - w * 8 / 100,
+                            bottom: rect.top + h * bottom / 100,
+                        };
+                        draw_fitted(
+                            hdc,
+                            &message.text,
+                            &area(12, 72),
+                            h * 20 / 100,
+                            PAPER,
+                            false,
+                        );
+                        draw_fitted(hdc, &message.author, &area(76, 86), h * 6 / 100, GOLD, true);
                     }
                     OverlayContent::ScreamerFallback => {
                         // SAFETY: Fills #090909 background and draws bold red "!" centered.
@@ -300,44 +594,23 @@ unsafe extern "system" fn overlay_wnd_proc(
                     }
                     OverlayContent::ScreamerFrames { frames, current } => {
                         if let Some(frame) = frames.get(*current) {
-                            let bmi = BITMAPINFO {
-                                bmiHeader: BITMAPINFOHEADER {
-                                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                                    biWidth: frame.width,
-                                    biHeight: -frame.height, // top-down DIB
-                                    biPlanes: 1,
-                                    biBitCount: 32,
-                                    biCompression: BI_RGB,
-                                    biSizeImage: 0,
-                                    biXPelsPerMeter: 0,
-                                    biYPelsPerMeter: 0,
-                                    biClrUsed: 0,
-                                    biClrImportant: 0,
-                                },
-                                bmiColors: [unsafe { zeroed() }],
-                            };
-                            let dst_w = (rect.right - rect.left).max(1);
-                            let dst_h = (rect.bottom - rect.top).max(1);
-                            // SAFETY: `frame.bgra` holds exactly `width * height * 4` bytes.
-                            unsafe {
-                                SetStretchBltMode(hdc, HALFTONE);
-                                StretchDIBits(
-                                    hdc,
-                                    rect.left,
-                                    rect.top,
-                                    dst_w,
-                                    dst_h,
-                                    0,
-                                    0,
-                                    frame.width,
-                                    frame.height,
-                                    frame.bgra.as_ptr().cast(),
-                                    &bmi,
-                                    DIB_RGB_COLORS,
-                                    SRCCOPY,
-                                );
-                            }
+                            draw_frame(hdc, frame, &rect);
                         }
+                    }
+                    OverlayContent::Ad {
+                        frames,
+                        current,
+                        remaining,
+                    } => {
+                        let bar = (rect.bottom - rect.top) / 8;
+                        let mut picture = rect;
+                        picture.bottom -= bar;
+                        if let Some(frame) = frames.get(*current) {
+                            draw_frame(hdc, frame, &picture);
+                        }
+                        let mut strip = rect;
+                        strip.top = picture.bottom;
+                        draw_close_hint(hdc, &mut strip, remaining.load(Ordering::Acquire));
                     }
                 }
             }
@@ -350,10 +623,14 @@ unsafe extern "system" fn overlay_wnd_proc(
         }
         WM_TIMER if wparam == ANIMATION_TIMER_ID => {
             // SAFETY: Mutable access is confined to this single GUI thread.
-            let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut OverlayContent;
+            let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut WindowState;
             if !ptr.is_null() {
-                let content = unsafe { &mut *ptr };
-                if let OverlayContent::ScreamerFrames { frames, current } = content {
+                let content = unsafe { &mut (*ptr).content };
+                if let OverlayContent::ScreamerFrames { frames, current }
+                | OverlayContent::Ad {
+                    frames, current, ..
+                } = content
+                {
                     if frames.len() > 1 {
                         *current = (*current + 1) % frames.len();
                         let delay = frames[*current].delay_ms;
@@ -387,7 +664,17 @@ unsafe extern "system" fn overlay_wnd_proc(
     }
 }
 
+fn is_solid(hwnd: HWND) -> bool {
+    // SAFETY: See `WM_PAINT`: the pointer is null or valid while the window exists.
+    unsafe {
+        let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState;
+        !ptr.is_null() && (*ptr).solid
+    }
+}
+
 pub struct Win32OverlayHandle {
+    suspension: Option<GameSuspension>,
+    remaining: Option<Arc<AtomicU32>>,
     hwnd: Arc<AtomicUsize>,
     stop_flag: Arc<AtomicBool>,
     ui_thread: Option<JoinHandle<()>>,
@@ -397,6 +684,8 @@ pub struct Win32OverlayHandle {
 impl Win32OverlayHandle {
     fn shutdown(&mut self) {
         self.stop_flag.store(true, Ordering::SeqCst);
+        // The game comes back first: while our window is the active one, Windows allows that.
+        drop(self.suspension.take());
         let raw = self.hwnd.swap(0, Ordering::AcqRel);
         if raw != 0 {
             if let Ok(mut list) = ACTIVE_OVERLAY_HWNDS.lock() {
@@ -420,6 +709,19 @@ impl OverlayHandle for Win32OverlayHandle {
     fn close(mut self: Box<Self>) {
         self.shutdown();
     }
+
+    fn set_remaining(&self, presses: u32) {
+        let hwnd = self.hwnd.load(Ordering::Acquire) as HWND;
+        if let Some(remaining) = &self.remaining {
+            remaining.store(presses, Ordering::Release);
+            if !hwnd.is_null() {
+                // SAFETY: Asking a window of this process to repaint is thread-safe.
+                unsafe {
+                    InvalidateRect(hwnd, ptr::null(), 0);
+                }
+            }
+        }
+    }
 }
 
 impl Drop for Win32OverlayHandle {
@@ -430,11 +732,34 @@ impl Drop for Win32OverlayHandle {
 
 fn spawn_overlay_window(
     content: OverlayContent,
+    stage: Stage,
     rect: RECT,
     stop_flag: Arc<AtomicBool>,
     audio_thread: Option<JoinHandle<()>>,
 ) -> Result<Box<dyn OverlayHandle>, String> {
     register_overlay_class();
+    let remaining = match &content {
+        OverlayContent::Ad { remaining, .. } => Some(Arc::clone(remaining)),
+        _ => None,
+    };
+    let Stage { screen, suspension } = stage;
+    let solid = suspension.is_some();
+    let alpha = match &content {
+        OverlayContent::Message(_) if !solid => MESSAGE_ALPHA,
+        _ => 255,
+    };
+    // Without the game behind it a small picture gets the whole dark screen.
+    let covers_screen = rect.left == screen.left
+        && rect.top == screen.top
+        && rect.right == screen.right
+        && rect.bottom == screen.bottom;
+    let inner = (solid && !covers_screen).then_some(RECT {
+        left: rect.left - screen.left,
+        top: rect.top - screen.top,
+        right: rect.right - screen.left,
+        bottom: rect.bottom - screen.top,
+    });
+    let rect = if solid { screen } else { rect };
     let hwnd_slot = Arc::new(AtomicUsize::new(0));
     let hwnd_slot_thread = Arc::clone(&hwnd_slot);
     let stop_check = Arc::clone(&stop_flag);
@@ -452,12 +777,13 @@ fn spawn_overlay_window(
             // foreground monitor so the game never loses focus.
             let hwnd = unsafe {
                 let hinstance = GetModuleHandleW(ptr::null());
+                let passive = if solid {
+                    0
+                } else {
+                    WS_EX_NOACTIVATE | WS_EX_TRANSPARENT
+                };
                 CreateWindowExW(
-                    WS_EX_TOPMOST
-                        | WS_EX_TOOLWINDOW
-                        | WS_EX_NOACTIVATE
-                        | WS_EX_TRANSPARENT
-                        | WS_EX_LAYERED,
+                    WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | passive,
                     class_name.as_ptr(),
                     title.as_ptr(),
                     WS_POPUP,
@@ -476,7 +802,12 @@ fn spawn_overlay_window(
                 return;
             }
 
-            let boxed = Box::new(content);
+            let is_keyhole = matches!(content, OverlayContent::Keyhole);
+            let boxed = Box::new(WindowState {
+                content,
+                solid,
+                inner,
+            });
             let raw_content = Box::into_raw(boxed);
 
             // SAFETY: Attaches `raw_content` to `hwnd` before showing; freed strictly after
@@ -484,7 +815,10 @@ fn spawn_overlay_window(
             unsafe {
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, raw_content as isize);
                 // Only layered windows let clicks through to other programs. 255 is fully opaque.
-                SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+                SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
+                if is_keyhole {
+                    cut_keyhole(hwnd, width, height);
+                }
                 ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                 SetWindowPos(
                     hwnd,
@@ -495,10 +829,15 @@ fn spawn_overlay_window(
                     height,
                     SWP_NOACTIVATE | SWP_SHOWWINDOW,
                 );
-                if let OverlayContent::ScreamerFrames { frames, .. } = &*raw_content {
+                if let OverlayContent::ScreamerFrames { frames, .. }
+                | OverlayContent::Ad { frames, .. } = &(*raw_content).content
+                {
                     if frames.len() > 1 {
                         SetTimer(hwnd, ANIMATION_TIMER_ID, frames[0].delay_ms, None);
                     }
+                }
+                if solid {
+                    take_foreground(hwnd);
                 }
             }
 
@@ -546,6 +885,8 @@ fn spawn_overlay_window(
         .map_err(|_| "Overlay thread exited prematurely".to_string())??;
 
     Ok(Box::new(Win32OverlayHandle {
+        suspension,
+        remaining,
         hwnd: hwnd_slot,
         stop_flag,
         ui_thread: Some(ui_thread),
@@ -554,7 +895,8 @@ fn spawn_overlay_window(
 }
 
 pub fn show_flash_overlay() -> Result<Box<dyn OverlayHandle>, String> {
-    let rect = foreground_monitor_rect();
+    let stage = Stage::prepare();
+    let rect = stage.screen;
     let stop_flag = Arc::new(AtomicBool::new(false));
     let beep_stop = Arc::clone(&stop_flag);
     let audio = std::thread::Builder::new()
@@ -568,14 +910,15 @@ pub fn show_flash_overlay() -> Result<Box<dyn OverlayHandle>, String> {
             }
         })
         .ok();
-    spawn_overlay_window(OverlayContent::Flash, rect, stop_flag, audio)
+    spawn_overlay_window(OverlayContent::Flash, stage, rect, stop_flag, audio)
 }
 
 pub fn show_screamer_overlay(
     image_path: Option<PathBuf>,
     sound_path: Option<PathBuf>,
 ) -> Result<Box<dyn OverlayHandle>, String> {
-    let rect = foreground_monitor_rect();
+    let stage = Stage::prepare();
+    let rect = stage.screen;
     let w = (rect.right - rect.left).max(1) as u32;
     let h = (rect.bottom - rect.top).max(1) as u32;
 
@@ -608,21 +951,161 @@ pub fn show_screamer_overlay(
         })
         .ok();
 
-    spawn_overlay_window(content, rect, stop_flag, audio)
+    spawn_overlay_window(content, stage, rect, stop_flag, audio)
+}
+
+/// A banner in the middle of the game's monitor. The game stays visible around it.
+pub fn show_ad_overlay(
+    image_path: Option<PathBuf>,
+    sound_path: Option<PathBuf>,
+    remaining: u32,
+) -> Result<Box<dyn OverlayHandle>, String> {
+    let stage = Stage::prepare();
+    let screen = stage.screen;
+    let (screen_w, screen_h) = (screen.right - screen.left, screen.bottom - screen.top);
+    // The picture is 16:9 and the bar with the counter takes one eighth of the whole height.
+    let height = (screen_h * 62 / 100)
+        .min(screen_w * 70 / 100 * 9 / 14)
+        .max(8);
+    let picture_h = height - height / 8;
+    let width = picture_h * 16 / 9;
+    let left = screen.left + (screen_w - width) / 2;
+    let top = screen.top + (screen_h - height) / 2;
+    let rect = RECT {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+    };
+
+    let own = image_path.and_then(|p| decode_screamer_frames(&p, width as u32, picture_h as u32));
+    let is_own = own.is_some();
+    let frames = own.unwrap_or_else(|| {
+        AD_PICTURES
+            .iter()
+            .filter_map(|png| image::load_from_memory(png).ok())
+            .map(|picture| {
+                let mut frame =
+                    rgba_to_cover_bgra(&picture.to_rgba8(), width as u32, picture_h as u32);
+                frame.delay_ms = AD_BLINK_MS;
+                frame
+            })
+            .collect()
+    });
+
+    let stop_flag = Arc::new(AtomicBool::new(false));
+    let audio_stop = Arc::clone(&stop_flag);
+    let audio = std::thread::Builder::new()
+        .name("chaos-ad-audio".to_string())
+        .spawn(move || match sound_path {
+            Some(path) => {
+                play_sound_file_until_stopped(&path, &audio_stop);
+            }
+            // The built-in voice belongs to the built-in picture.
+            None if !is_own => {
+                play_until_stopped(Cursor::new(AD_VOICE), &audio_stop);
+            }
+            None => {}
+        })
+        .ok();
+    spawn_overlay_window(
+        OverlayContent::Ad {
+            frames,
+            current: 0,
+            remaining: Arc::new(AtomicU32::new(remaining)),
+        },
+        stage,
+        rect,
+        stop_flag,
+        audio,
+    )
+}
+
+/// Darkness with a hole in the middle: the player sees only what is around the crosshair.
+pub fn show_keyhole_overlay() -> Result<Box<dyn OverlayHandle>, String> {
+    refuse_in_exclusive_fullscreen()?;
+    let stage = Stage::prepare();
+    let rect = stage.screen;
+    let stop_flag = Arc::new(AtomicBool::new(false));
+    spawn_overlay_window(OverlayContent::Keyhole, stage, rect, stop_flag, None)
+}
+
+/// What a friend wrote, over the whole screen.
+pub fn show_message_overlay(message: &Message) -> Result<Box<dyn OverlayHandle>, String> {
+    let stage = Stage::prepare();
+    let rect = stage.screen;
+    let stop_flag = Arc::new(AtomicBool::new(false));
+    let content = OverlayContent::Message(message.clone());
+    spawn_overlay_window(content, stage, rect, stop_flag, None)
+}
+
+/// A sound without a window.
+struct SoundHandle {
+    stop_flag: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl OverlayHandle for SoundHandle {
+    fn close(self: Box<Self>) {}
+}
+
+impl Drop for SoundHandle {
+    fn drop(&mut self) {
+        self.stop_flag.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Somebody walks up from behind.
+pub fn play_footsteps(seed: u64) -> Result<Box<dyn OverlayHandle>, String> {
+    let stop_flag = Arc::new(AtomicBool::new(false));
+    let stop = Arc::clone(&stop_flag);
+    let thread = std::thread::Builder::new()
+        .name("chaos-footsteps".to_string())
+        .spawn(move || {
+            let steps: Vec<Vec<f32>> = FOOTSTEPS
+                .iter()
+                .filter_map(|ogg| Decoder::new(Cursor::new(*ogg)).ok())
+                .map(|step| step.convert_samples::<f32>().collect())
+                .collect();
+            let mixed = mix_footsteps(&steps, FOOTSTEPS_SECONDS, seed);
+            play_source_until_stopped(SamplesBuffer::new(2, FOOTSTEP_RATE, mixed), &stop);
+        })
+        .map_err(|e| format!("Failed to spawn footsteps thread: {e}"))?;
+    Ok(Box::new(SoundHandle {
+        stop_flag,
+        thread: Some(thread),
+    }))
 }
 
 fn play_sound_file_until_stopped(path: &Path, stop_flag: &AtomicBool) -> bool {
+    match File::open(path) {
+        Ok(file) => play_until_stopped(BufReader::new(file), stop_flag),
+        Err(_) => false,
+    }
+}
+
+fn play_until_stopped<S: Read + Seek + Send + Sync + 'static>(
+    sound: S,
+    stop_flag: &AtomicBool,
+) -> bool {
+    match Decoder::new(sound) {
+        Ok(source) => play_source_until_stopped(source.convert_samples::<f32>(), stop_flag),
+        Err(_) => false,
+    }
+}
+
+fn play_source_until_stopped<S: Source<Item = f32> + Send + 'static>(
+    source: S,
+    stop_flag: &AtomicBool,
+) -> bool {
     let Ok((_stream, stream_handle)) = OutputStream::try_default() else {
         // Headless machines / VMs without an audio device must not fail the effect.
         return true;
     };
     let Ok(sink) = Sink::try_new(&stream_handle) else {
-        return false;
-    };
-    let Ok(file) = File::open(path) else {
-        return false;
-    };
-    let Ok(source) = Decoder::new(BufReader::new(file)) else {
         return false;
     };
     sink.append(source);

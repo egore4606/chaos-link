@@ -94,6 +94,12 @@ pub fn build_invitation_url(join_url: &str, guest_password: &str) -> String {
     format!("{join_url}&key={encoded}")
 }
 
+/// Link that opens the same room with the host's rights.
+pub fn build_admin_url(join_url: &str, admin_password: &str) -> String {
+    let encoded: String = url::form_urlencoded::byte_serialize(admin_password.as_bytes()).collect();
+    format!("{join_url}&admin={encoded}")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectoryRegistration {

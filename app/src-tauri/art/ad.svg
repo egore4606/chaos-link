@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" font-family="Rubik, 'DejaVu Sans', sans-serif" font-weight="900">
+<defs>
+<radialGradient id="bg" cx=".5" cy=".5" r=".75"><stop offset="0" stop-color="var(--in)"/><stop offset="1" stop-color="var(--out)"/></radialGradient>
+<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff6b0"/><stop offset=".5" stop-color="#ffc81f"/><stop offset="1" stop-color="#e87900"/></linearGradient>
+</defs>
+<rect width="1280" height="720" fill="url(#bg)"/>
+<g id="rays" fill="var(--ray)" opacity=".55"/>
+<text x="640" y="66" text-anchor="middle" font-size="46" fill="#fff" stroke="#1d1530" stroke-width="10" paint-order="stroke">ТВОЙ ВЫСОКИЙ ШАНС НА БОЛЬШОЙ ХЛАМ</text>
+<g transform="rotate(-4 640 215)"><text x="640" y="262" text-anchor="middle" font-size="156" fill="url(#gold)" stroke="#1d1530" stroke-width="26" stroke-linejoin="round" paint-order="stroke">ХЛАМ ДРОП</text></g>
+<!-- bin with junk -->
+<g transform="translate(640 508) scale(.92)" stroke="#1d1530" stroke-width="9" stroke-linejoin="round" stroke-linecap="round">
+<g transform="translate(-95 -92) rotate(-28)"><path d="M-46-14Q0-40 46-14L30 22Q0 38-30 22Z" fill="#ffd84d"/><path d="M-46-14l-16-16M46-14l14-18" fill="none"/></g>
+<g id="fish"><path d="M-62 0H52" fill="none"/><path d="M-34-22v44M-8-24v48M18-22v44" fill="none"/><path d="M52-26q46 26 0 52Z" fill="#fff"/><path d="M-62 0l-26-22v44Z" fill="#fff"/><circle cx="68" cy="-4" r="4" fill="#1d1530"/></g>
+<g transform="translate(100 -92) rotate(24)"><rect x="-26" y="-46" width="52" height="84" rx="8" fill="#e5484d"/><path d="M-26-14h52M-26 10h52" fill="none"/></g>
+<path d="M-140-60H140L112 150Q110 164 96 164H-96Q-110 164-112 150Z" fill="#8a93a6"/>
+<path d="M-62-26L-48 128M0-26V128M62-26L48 128" fill="none"/>
+<rect x="-158" y="-84" width="316" height="34" rx="14" fill="#aab3c5"/>
+</g>
+<g transform="translate(225 470) rotate(-9)"><rect x="-155" y="-78" width="310" height="156" rx="20" fill="#e5484d" stroke="#1d1530" stroke-width="9"/><text text-anchor="middle" y="-14" font-size="44" fill="#fff">ШАНС</text><text text-anchor="middle" y="50" font-size="62" fill="#ffe15a">146%</text></g>
+<g transform="translate(1055 470) rotate(8)"><rect x="-160" y="-78" width="320" height="156" rx="20" fill="#2fbf71" stroke="#1d1530" stroke-width="9"/><text text-anchor="middle" y="-14" font-size="44" fill="#fff">ПРИЗ</text><text text-anchor="middle" y="46" font-size="50" fill="#fff">0,03 ₽</text></g>
+<text x="640" y="699" text-anchor="middle" font-size="24" font-weight="700" fill="#fff" stroke="#1d1530" stroke-width="6" paint-order="stroke">Шуточная реклама Chaos Link. Такого сайта нет.</text>
+</svg>

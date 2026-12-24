@@ -17,6 +17,8 @@ export function readEvent(entry: JournalEntry, t: Dictionary): Event {
     return { ...event, what: seconds ? t.journal.blockedFor(name, duration(Number(seconds[1]) * 1000, t)) : entry.detail.includes('разблокирован') ? t.journal.unblocked(name) : t.journal.blockedForever(name) }
   }
   event.what = t.effects.names[entry.effectId as EffectId] ?? entry.effectLabel
+  // "Послание: Обернись" also says what the friend wrote.
+  if (entry.effectId === 'message' && entry.effectLabel.includes(': ')) event.what += entry.effectLabel.slice(entry.effectLabel.indexOf(': '))
   if (entry.status === 'sent') return { ...event, result: 'wait' }
   if (entry.status === 'executed') return event
   return { ...event, result: 'bad', note: reason(entry.detail, t) }
@@ -27,6 +29,7 @@ function reason(detail: string, t: Dictionary): string {
   if (detail === 'Отменено') return known.cancelled
   if (detail.includes('cs2.exe')) return known.noGame
   if (detail.includes('активировать окно')) return known.noFocus
+  if (detail.includes('полноэкранном')) return known.fullscreen
   if (detail.includes('администратора')) return known.elevated
   if (detail.includes('Превышено время')) return known.timeout
   if (detail.includes('SendInput')) return known.refused

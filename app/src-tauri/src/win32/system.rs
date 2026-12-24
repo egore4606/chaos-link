@@ -8,15 +8,18 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, LocalFree, BOOL, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, FALSE,
-    HANDLE, HWND, LPARAM, MAX_PATH, TRUE, WAIT_OBJECT_0,
+    HANDLE, HWND, LPARAM, MAX_PATH, RECT, TRUE, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
 use windows_sys::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR,
+};
+use windows_sys::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -35,11 +38,13 @@ use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, EVENT_MODIFY_STATE, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     PROCESS_SYNCHRONIZE,
 };
-use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::Shell::{
+    SHQueryUserNotificationState, ShellExecuteW, QUNS_RUNNING_D3D_FULL_SCREEN,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, EnumWindows, GetForegroundWindow, GetWindowThreadProcessId,
-    IsWindowVisible, MessageBoxW, SetForegroundWindow, IDYES, MB_ICONWARNING, MB_SETFOREGROUND,
-    MB_YESNO, SW_SHOWNORMAL,
+    AllowSetForegroundWindow, EnumWindows, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
+    GetWindowThreadProcessId, IsWindowVisible, MessageBoxW, SetForegroundWindow, GWL_EXSTYLE,
+    IDYES, MB_ICONWARNING, MB_SETFOREGROUND, MB_YESNO, SW_SHOWNORMAL, WS_EX_TOPMOST,
 };
 
 const AUTOSTART_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -51,12 +56,66 @@ const RUNNING_MUTEX_NAME: &str = r"Local\ChaosLinkRunningMutex_v1";
 /// Process id of an elevated CS2 seen earlier. The warning has to stay while the user switches
 /// from the game to our window to read it.
 static ELEVATED_GAME_PID: AtomicU32 = AtomicU32::new(0);
-/// True while the foreground window runs elevated and Windows drops our input.
-static FOREGROUND_REJECTS_INPUT: AtomicBool = AtomicBool::new(false);
+/// Process id of a CS2 that owned the whole screen when it was last in front.
+static FULLSCREEN_GAME_PID: AtomicU32 = AtomicU32::new(0);
 
-/// Whether key presses would currently be ignored by Windows (refreshed every two seconds).
+/// Whether Windows would ignore key presses right now, because the active window has more rights.
 pub fn foreground_rejects_input() -> bool {
-    FOREGROUND_REJECTS_INPUT.load(Ordering::Relaxed)
+    inspect_foreground().foreground_is_elevated
+}
+
+/// Finds out whether a window belongs to the game in exclusive full screen. Windows then shows
+/// nothing above it. DirectX makes such a window topmost, a borderless one is not.
+pub fn exclusive_fullscreen_window() -> Option<HWND> {
+    // SAFETY: Only reads the state of the foreground window into local variables.
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0 || pid == std::process::id() {
+            return None;
+        }
+        let mut state = 0;
+        if SHQueryUserNotificationState(&mut state) == 0 && state == QUNS_RUNNING_D3D_FULL_SCREEN {
+            return Some(hwnd);
+        }
+        let topmost = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0;
+        if !topmost || !process_name_by_id(pid).as_deref().is_some_and(is_cs2) {
+            return None;
+        }
+        let mut window: RECT = std::mem::zeroed();
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = size_of::<MONITORINFO>() as u32;
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
+        let known =
+            GetWindowRect(hwnd, &mut window) != 0 && GetMonitorInfoW(monitor, &mut info) != 0;
+        let covers = window.left <= info.rcMonitor.left
+            && window.top <= info.rcMonitor.top
+            && window.right >= info.rcMonitor.right
+            && window.bottom >= info.rcMonitor.bottom;
+        (known && covers).then_some(hwnd)
+    }
+}
+
+/// For the notice in our own window: remembers the answer while the player reads it.
+pub fn detect_exclusive_fullscreen() -> bool {
+    // SAFETY: Reads the foreground window and its process id.
+    let pid = unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
+        pid
+    };
+    let is_game = process_name_by_id(pid).as_deref().is_some_and(is_cs2);
+    if is_game {
+        let full = exclusive_fullscreen_window().is_some();
+        FULLSCREEN_GAME_PID.store(if full { pid } else { 0 }, Ordering::Relaxed);
+        return full;
+    }
+    let known = FULLSCREEN_GAME_PID.load(Ordering::Relaxed);
+    known != 0 && process_name_by_id(known).as_deref().is_some_and(is_cs2)
 }
 
 pub fn to_wide(s: &str) -> Vec<u16> {
@@ -175,7 +234,6 @@ fn is_ignored_system_process(name: &str) -> bool {
 /// is running at standard (medium) integrity, which would cause Windows UIPI to ignore `SendInput`.
 pub fn detect_elevated_foreground() -> ElevatedStatus {
     let now = inspect_foreground();
-    FOREGROUND_REJECTS_INPUT.store(now.foreground_is_elevated, Ordering::Relaxed);
     if now.app_is_elevated || now.foreground_is_elevated {
         return now;
     }

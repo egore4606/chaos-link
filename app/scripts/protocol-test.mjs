@@ -1,7 +1,7 @@
 // Protocol and security guard tests against the compiled Rust room_server binary.
 // Covers the guarantees of scripts/smoke-test.mjs and scripts/room-guard-test.mjs
-// adapted to the single-process desktop architecture (no network admin/agent roles,
-// only /health, /.well-known/chaos-link, and /ws exposed).
+// adapted to the single-process desktop architecture (no agent role, the host's phone has a
+// password of its own, only /health, /.well-known/chaos-link, and /ws exposed).
 //
 // Usage: node app/scripts/protocol-test.mjs <path-to-room_server-binary>
 
@@ -14,6 +14,7 @@ assert.ok(serverBin, 'Usage: node app/scripts/protocol-test.mjs <room_server bin
 
 const room = 'K7M2'
 const initialPassword = 'friend-access'
+const adminPassword = 'HOST-PHONE-SECRET-42'
 const directorySecret = randomBytes(32).toString('hex')
 const expectedProof = createHash('sha256')
   .update('chaos-link-proof:' + directorySecret)
@@ -29,6 +30,7 @@ const proc = spawn(serverBin, [], {
     CHAOS_TEST_PASSWORD: initialPassword,
     CHAOS_TEST_DIRECTORY_URL: 'https://chaos.example',
     CHAOS_TEST_DIRECTORY_SECRET: directorySecret,
+    CHAOS_TEST_ADMIN: adminPassword,
   },
   stdio: ['pipe', 'pipe', 'inherit'],
 })
@@ -149,7 +151,7 @@ try {
   })
   await joined(siteOrigin)
 
-  // 3. No admin or agent role reachable over network.
+  // 3. The host's role has its own password, and the agent role does not exist.
   assert.equal(
     (await refused(connect({ token: initialPassword, role: 'admin', ip: '10.1.0.9' }))).reason,
     'Invalid credentials',
@@ -313,9 +315,59 @@ try {
   big.socket.send('x'.repeat(40000))
   await refused(big)
 
-  // 10. Live guest password change disconnects existing guests with "Password changed".
+  // 10. The host's phone.
+  const host = connect({ token: adminPassword, role: 'admin', name: 'кто угодно', ip: '10.5.0.1' })
+  await joined(host)
+  const guest = connect({ token: initialPassword, name: 'Гость 5', ip: '10.5.0.2' })
+  await joined(guest)
+  assert.equal(lastSnap(host).admin.effects.length, 17)
+  assert.equal(lastSnap(host).controllers.find(c => c.role === 'admin').name, 'Хозяин')
+  assert.equal(lastSnap(guest).admin, undefined)
+
+  guest.send({ type: 'admin', action: 'pause', paused: true })
+  await until(
+    () => guest.messages.some(m => m.type === 'error' && m.code === 'admin_required'),
+    'admin_required for a guest',
+  )
+  host.send({ type: 'admin', action: 'pause', paused: true })
+  await until(() => lastSnap(guest)?.paused === true, 'pause from the phone')
+  host.send({ type: 'admin', action: 'pause', paused: false })
+  await until(() => lastSnap(guest)?.paused === false, 'resume from the phone')
+
+  host.send({ type: 'admin', action: 'effect', effectId: 'roach', enabled: false })
+  await until(() => !lastSnap(guest).effects.some(e => e.id === 'roach'), 'roach switched off')
+  assert.equal(lastSnap(host).admin.effects.find(e => e.id === 'roach').enabled, false)
+
+  const guestId = lastSnap(host).controllers.find(c => c.name === 'Гость 5').id
+  host.send({ type: 'admin', action: 'block', userId: guestId, seconds: 60 })
+  const block = await until(
+    () => lastSnap(host).admin.blocks.find(b => b.name === 'Гость 5'),
+    'block from the phone',
+  )
+  host.send({ type: 'admin', action: 'unblock', blockId: block.id })
+  await until(() => !lastSnap(host).admin.blocks.some(b => b.id === block.id), 'unblock')
+
+  // 11. A message carries text.
+  guest.send({ type: 'trigger', effectId: 'message' })
+  await until(
+    () => guest.messages.some(m => m.type === 'triggerRejected' && m.code === 'text_required'),
+    'message without text',
+  )
+  guest.send({ type: 'trigger', effectId: 'message', text: ' Сзади!\n ' })
+  await until(
+    () =>
+      lastSnap(host).events.some(
+        e => e.effectLabel === 'Послание: Сзади!' && e.status === 'executed',
+      ),
+    'message with text',
+    12000,
+  )
+
+  // 12. Live guest password change disconnects existing guests with "Password changed".
   await sendControl({ cmd: 'changePassword', password: 'NEWPASS2' })
   assert.equal((await refused(first)).reason, 'Password changed')
+  assert.equal((await refused(guest)).reason, 'Password changed')
+  assert.equal(host.closed, null, 'the phone of the host stays connected')
   assert.equal(
     (await refused(connect({ token: initialPassword, ip: '10.4.0.1' }))).reason,
     'Invalid credentials',
@@ -324,7 +376,7 @@ try {
   await joined(fresh)
   fresh.socket.close()
 
-  for (const c of [sameHost, siteOrigin, otherIp, second, pestAgain, spammer]) {
+  for (const c of [host, sameHost, siteOrigin, otherIp, second, pestAgain, spammer]) {
     try {
       c.socket.close()
     } catch {}
@@ -332,7 +384,7 @@ try {
 
   await sendControl({ cmd: 'shutdown' })
   console.log(
-    'Rust room server protocol test passed: endpoints, origins, lockout, no admin/agent roles, shared cooldown, race, pause, disabled effects, IPv6 /64 block, flood, 16KB limit, and live password change.',
+    "Rust room server protocol test passed: endpoints, origins, lockout, host's phone, message text, shared cooldown, race, pause, disabled effects, IPv6 /64 block, flood, 16KB limit, and live password change.",
   )
 } finally {
   try {
