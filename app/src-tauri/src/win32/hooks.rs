@@ -3,7 +3,7 @@ use chaos_link_core::hotkey::HotkeySpec;
 use chaos_link_core::models::HotkeyStatus;
 use std::mem::size_of;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
 use windows_sys::Win32::Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
@@ -12,8 +12,8 @@ use windows_sys::Win32::System::RemoteDesktop::{
     WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, VK_CONTROL, VK_F12, VK_LCONTROL, VK_LSHIFT,
-    VK_RCONTROL, VK_RSHIFT,
+    GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, MOD_CONTROL, MOD_SHIFT, VK_CONTROL,
+    VK_LCONTROL, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RSHIFT, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
@@ -34,6 +34,13 @@ const LLMHF_INJECTED_FLAG: u32 = 0x0000_0001;
 const WM_WTSSESSION_CHANGE_MSG: u32 = 0x02B1;
 const WTS_SESSION_LOCK_CODE: usize = 0x7;
 const HOTKEY_ID: i32 = 1;
+/// The same key with Ctrl and/or Shift held in addition. Windows matches modifiers exactly, but a
+/// player may be crouching or walking, and the "crouch" effect itself holds Ctrl.
+const HOTKEY_EXTRA_MODIFIERS: [(i32, u32); 3] = [
+    (2, MOD_CONTROL),
+    (3, MOD_SHIFT),
+    (4, MOD_CONTROL | MOD_SHIFT),
+];
 
 const WM_APP_SYNC_HOOKS: u32 = WM_APP + 1;
 const WM_APP_UPDATE_HOTKEY: u32 = WM_APP + 2;
@@ -42,6 +49,8 @@ const WM_APP_SHUTDOWN: u32 = WM_APP + 3;
 static BLOCKED_KEY_MASK: AtomicU64 = AtomicU64::new(0);
 static BLOCK_MOUSE_MOVE: AtomicBool = AtomicBool::new(false);
 static BLOCK_LMB_RELEASE: AtomicBool = AtomicBool::new(false);
+/// Virtual key of the emergency hotkey, which may itself be a key that an effect blocks.
+static HOTKEY_VK: AtomicU32 = AtomicU32::new(0);
 
 struct HookThreadShared {
     pending_hotkey: Mutex<Option<(HotkeySpec, mpsc::Sender<HotkeyStatus>)>>,
@@ -85,6 +94,23 @@ fn keycode_from_hook(kb: &KBDLLHOOKSTRUCT) -> Option<KeyCode> {
     }
 }
 
+fn is_key_down(vk: u16) -> bool {
+    // SAFETY: `GetAsyncKeyState` takes a virtual key and has no pointer safety requirements.
+    (unsafe { GetAsyncKeyState(i32::from(vk)) } as u16) & 0x8000 != 0
+}
+
+/// Effects must never swallow a key that belongs to the emergency stop: modifiers always pass,
+/// the main key passes while any modifier is held.
+fn belongs_to_emergency_stop(vk: u16) -> bool {
+    matches!(
+        vk,
+        VK_CONTROL | VK_LCONTROL | VK_RCONTROL | VK_SHIFT | VK_LSHIFT | VK_RSHIFT
+    ) || (u32::from(vk) == HOTKEY_VK.load(Ordering::Acquire)
+        && [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN]
+            .into_iter()
+            .any(is_key_down))
+}
+
 unsafe extern "system" fn keyboard_hook_proc(
     n_code: i32,
     wparam: WPARAM,
@@ -98,26 +124,11 @@ unsafe extern "system" fn keyboard_hook_proc(
         // Never swallow our own injected input.
         let is_ours = (kb.flags & LLKHF_INJECTED) != 0 && kb.dwExtraInfo == CHAOS_EXTRA_INFO;
         if !is_ours {
-            // Never block Ctrl+Shift+F12 emergency stop components.
-            let vk = kb.vkCode as u16;
-            let never_block =
-                vk == VK_F12 || vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL;
-            if !never_block {
-                let mask = BLOCKED_KEY_MASK.load(Ordering::Acquire);
-                if mask != 0 {
-                    if let Some(key) = keycode_from_hook(kb) {
-                        // Allow Shift through whenever Ctrl is held so Ctrl+Shift+F12 always fires.
-                        let is_shift = vk == VK_LSHIFT || vk == VK_RSHIFT;
-                        // SAFETY: `GetAsyncKeyState` takes a virtual key and has no pointer safety requirements.
-                        let ctrl_held = is_shift
-                            && ((unsafe { GetAsyncKeyState(i32::from(VK_CONTROL)) } as u16)
-                                & 0x8000)
-                                != 0;
-                        if !ctrl_held && (mask & key.bit()) != 0 {
-                            return 1;
-                        }
-                    }
-                }
+            let mask = BLOCKED_KEY_MASK.load(Ordering::Acquire);
+            let blocked =
+                mask != 0 && keycode_from_hook(kb).is_some_and(|key| (mask & key.bit()) != 0);
+            if blocked && !belongs_to_emergency_stop(kb.vkCode as u16) {
+                return 1;
             }
         }
     }
@@ -198,11 +209,19 @@ fn unhook_all() {
     }
 }
 
-fn register_hotkey_on_window(hwnd: HWND, spec: &HotkeySpec) -> HotkeyStatus {
-    // SAFETY: Unregister any previous hotkey with `HOTKEY_ID` on `hwnd` (harmless if none).
+fn unregister_hotkeys(hwnd: HWND) {
+    // SAFETY: Releases our own hotkey ids on `hwnd` (harmless if none are registered).
     unsafe {
         UnregisterHotKey(hwnd, HOTKEY_ID);
+        for (id, _) in HOTKEY_EXTRA_MODIFIERS {
+            UnregisterHotKey(hwnd, id);
+        }
     }
+}
+
+fn register_hotkey_on_window(hwnd: HWND, spec: &HotkeySpec) -> HotkeyStatus {
+    unregister_hotkeys(hwnd);
+    HOTKEY_VK.store(spec.key.to_win32_vk(), Ordering::Release);
     // SAFETY: Registers a system-wide hotkey bound to `hwnd` on the dedicated message loop.
     let ok = unsafe {
         RegisterHotKey(
@@ -213,6 +232,15 @@ fn register_hotkey_on_window(hwnd: HWND, spec: &HotkeySpec) -> HotkeyStatus {
         )
     };
     if ok != 0 {
+        let modifiers = spec.to_win32_modifiers();
+        for (id, extra) in HOTKEY_EXTRA_MODIFIERS {
+            if modifiers & extra == 0 {
+                // SAFETY: Same window and key as above. A refusal only loses the convenience.
+                unsafe {
+                    RegisterHotKey(hwnd, id, modifiers | extra, spec.key.to_win32_vk());
+                }
+            }
+        }
         HotkeyStatus {
             shortcut: spec.canonical_string(),
             registered: true,
@@ -240,7 +268,7 @@ unsafe extern "system" fn hook_wnd_proc(
     // SAFETY: `GetModuleHandleW(null)` returns the current executable's module handle.
     let hmodule = unsafe { GetModuleHandleW(ptr::null()) };
     match msg {
-        WM_HOTKEY if wparam == HOTKEY_ID as usize => {
+        WM_HOTKEY if (1..=4).contains(&wparam) => {
             unhook_all();
             let cb = THREAD_SHARED
                 .lock()
@@ -279,9 +307,9 @@ unsafe extern "system" fn hook_wnd_proc(
         }
         WM_APP_SHUTDOWN => {
             unhook_all();
-            // SAFETY: Clean up hotkey, WTS notification, and window on the owning thread.
+            // SAFETY: Everything here runs on the thread that owns the window.
+            unregister_hotkeys(hwnd);
             unsafe {
-                UnregisterHotKey(hwnd, HOTKEY_ID);
                 WTSUnRegisterSessionNotification(hwnd);
                 DestroyWindow(hwnd);
             }

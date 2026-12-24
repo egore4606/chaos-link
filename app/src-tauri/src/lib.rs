@@ -12,11 +12,12 @@ use tauri::{Manager, RunEvent, WindowEvent};
 
 use crate::controller::AppController;
 use crate::platform::{
-    signal_running_instance_to_quit_and_wait, wait_for_pid_exit, ShutdownSignalGuard,
+    show_running_instance, signal_running_instance_to_quit_and_wait, wait_for_pid_exit,
+    ShutdownSignalGuard,
 };
 use crate::tray::{
-    init_tray, show_or_recreate_main_window, MAIN_WINDOW_LABEL, MENU_COPY_LINK, MENU_OPEN,
-    MENU_PAUSE, MENU_QUIT,
+    init_tray, open_main_window, show_or_recreate_main_window, MAIN_WINDOW_LABEL, MENU_COPY_LINK,
+    MENU_OPEN, MENU_PAUSE, MENU_QUIT,
 };
 
 struct ShutdownGuardHolder(#[allow(dead_code)] Option<ShutdownSignalGuard>);
@@ -39,6 +40,12 @@ pub fn run() {
         }
     }
 
+    // A second launch only brings the running copy to the front. This also works when that copy
+    // runs as administrator, where the single-instance plugin cannot reach it.
+    if show_running_instance() {
+        return;
+    }
+
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if argv.iter().any(|a| a == "--quit") {
@@ -51,12 +58,11 @@ pub fn run() {
                 return;
             }
             if let Some(ctrl) = app.try_state::<Arc<AppController>>() {
-                let _ = show_or_recreate_main_window(app, ctrl.paths());
+                open_main_window(app, ctrl.paths());
             }
         }))
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             commands::get_app_state,
             commands::accept_consent,
@@ -84,6 +90,7 @@ pub fn run() {
             commands::dismiss_legacy_migration,
             commands::dismiss_corrupt_notice,
             commands::dismiss_tray_notice,
+            commands::choose_close_behavior,
             commands::clear_journal,
         ])
         .setup(|app| {
@@ -95,11 +102,16 @@ pub fn run() {
 
             // Register Win32 named quit-event listener for clean NSIS uninstall/upgrade shutdown.
             let ctrl_for_quit = Arc::clone(&controller);
-            let guard = ShutdownSignalGuard::start_listener(Box::new(move || {
-                tauri::async_runtime::spawn(async move {
-                    ctrl_for_quit.graceful_shutdown().await;
-                });
-            }));
+            let show_handle = handle.clone();
+            let show_paths = controller.paths().clone();
+            let guard = ShutdownSignalGuard::start_listener(
+                Box::new(move || {
+                    tauri::async_runtime::spawn(async move {
+                        ctrl_for_quit.graceful_shutdown().await;
+                    });
+                }),
+                Box::new(move || open_main_window(&show_handle, &show_paths)),
+            );
             app.manage(ShutdownGuardHolder(guard));
             app.manage(Arc::clone(&controller));
 
@@ -110,7 +122,7 @@ pub fn run() {
                 &initial_state,
                 move |app_handle, id| match id {
                     MENU_OPEN => {
-                        let _ = show_or_recreate_main_window(app_handle, ctrl_menu.paths());
+                        open_main_window(app_handle, ctrl_menu.paths());
                     }
                     MENU_PAUSE => {
                         let paused = ctrl_menu.snapshot().paused;
@@ -128,7 +140,7 @@ pub fn run() {
                     _ => {}
                 },
                 move |app_handle| {
-                    let _ = show_or_recreate_main_window(app_handle, ctrl_open.paths());
+                    open_main_window(app_handle, ctrl_open.paths());
                 },
             )?;
 
@@ -157,11 +169,14 @@ pub fn run() {
             ..
         } if label == MAIN_WINDOW_LABEL => {
             if let Some(ctrl) = app_handle.try_state::<Arc<AppController>>() {
-                if ctrl.should_close_to_tray() {
-                    // Allow the WebView window to close and be destroyed to free memory while
-                    // the game runs; ExitRequested below keeps the tray application alive.
-                    ctrl.on_minimized_to_tray();
-                } else if !ctrl.is_quitting() {
+                if ctrl.is_quitting() {
+                    return;
+                }
+                if ctrl.ask_about_closing() {
+                    api.prevent_close();
+                } else if !ctrl.should_close_to_tray() {
+                    // Otherwise the window closes and is destroyed to free memory while the game
+                    // runs; ExitRequested below keeps the application alive in the tray.
                     api.prevent_close();
                     let ctrl = Arc::clone(ctrl.inner());
                     tauri::async_runtime::spawn(async move {

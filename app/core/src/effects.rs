@@ -502,14 +502,14 @@ impl EffectEngine {
             let cancel_flag = Arc::clone(&local_cancel);
             let notify = Arc::clone(&local_notify);
             let backend = Arc::clone(&self.backend);
-            Some(tokio::spawn(async move {
+            Some(AbortOnDrop(tokio::spawn(async move {
                 tokio::time::sleep(limit).await;
                 if !cancel_flag.swap(true, Ordering::SeqCst) {
                     warn!("Effect watchdog triggered for {effect_id:?} after {limit:?}");
                     notify.notify_waiters();
                     backend.release_all();
                 }
-            }))
+            })))
         } else {
             None
         };
@@ -527,9 +527,7 @@ impl EffectEngine {
             )
             .await;
 
-        if let Some(handle) = watchdog_handle {
-            handle.abort();
-        }
+        drop(watchdog_handle);
 
         match result {
             Ok(()) => EffectExecutionOutcome {
@@ -937,6 +935,14 @@ impl EffectEngine {
 impl Drop for EffectEngine {
     fn drop(&mut self) {
         self.cancel_all();
+    }
+}
+
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 

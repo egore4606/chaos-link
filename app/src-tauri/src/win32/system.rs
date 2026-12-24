@@ -8,14 +8,22 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::ptr;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, BOOL, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, FALSE, HANDLE,
-    HWND, LPARAM, MAX_PATH, TRUE, WAIT_OBJECT_0,
+    CloseHandle, GetLastError, LocalFree, BOOL, ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, FALSE,
+    HANDLE, HWND, LPARAM, MAX_PATH, TRUE, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
+use windows_sys::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR,
+};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
 use windows_sys::Win32::Security::{
-    GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+    GetTokenInformation, TokenElevation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
+    TOKEN_ELEVATION, TOKEN_QUERY,
 };
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
@@ -29,14 +37,26 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetForegroundWindow, GetWindowThreadProcessId, IsWindowVisible,
-    SetForegroundWindow, SW_SHOWNORMAL,
+    AllowSetForegroundWindow, EnumWindows, GetForegroundWindow, GetWindowThreadProcessId,
+    IsWindowVisible, SetForegroundWindow, SW_SHOWNORMAL,
 };
 
 const AUTOSTART_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const AUTOSTART_VALUE_NAME: &str = "ChaosLink";
 const QUIT_EVENT_NAME: &str = r"Local\ChaosLinkQuitEvent_v1";
+const SHOW_EVENT_NAME: &str = r"Local\ChaosLinkShowEvent_v1";
 const RUNNING_MUTEX_NAME: &str = r"Local\ChaosLinkRunningMutex_v1";
+
+/// Process id of an elevated CS2 seen earlier. The warning has to stay while the user switches
+/// from the game to our window to read it.
+static ELEVATED_GAME_PID: AtomicU32 = AtomicU32::new(0);
+/// True while the foreground window runs elevated and Windows drops our input.
+static FOREGROUND_REJECTS_INPUT: AtomicBool = AtomicBool::new(false);
+
+/// Whether key presses would currently be ignored by Windows (refreshed every two seconds).
+pub fn foreground_rejects_input() -> bool {
+    FOREGROUND_REJECTS_INPUT.load(Ordering::Relaxed)
+}
 
 pub fn to_wide(s: &str) -> Vec<u16> {
     OsString::from(s)
@@ -153,6 +173,41 @@ fn is_ignored_system_process(name: &str) -> bool {
 /// Detects whether the current foreground application is running elevated while Chaos Link
 /// is running at standard (medium) integrity, which would cause Windows UIPI to ignore `SendInput`.
 pub fn detect_elevated_foreground() -> ElevatedStatus {
+    let now = inspect_foreground();
+    FOREGROUND_REJECTS_INPUT.store(now.foreground_is_elevated, Ordering::Relaxed);
+    if now.app_is_elevated || now.foreground_is_elevated {
+        return now;
+    }
+    let pid = ELEVATED_GAME_PID.load(Ordering::Relaxed);
+    if pid != 0 && process_name_by_id(pid).as_deref().is_some_and(is_cs2) {
+        return ElevatedStatus {
+            app_is_elevated: false,
+            foreground_is_elevated: true,
+            foreground_process: Some("cs2.exe".to_string()),
+        };
+    }
+    ELEVATED_GAME_PID.store(0, Ordering::Relaxed);
+    now
+}
+
+fn is_cs2(name: &str) -> bool {
+    name.eq_ignore_ascii_case("cs2.exe")
+}
+
+fn process_name_by_id(pid: u32) -> Option<String> {
+    // SAFETY: Opens the process only for a limited metadata query and closes it once.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let name = process_image_basename(handle);
+        CloseHandle(handle);
+        name
+    }
+}
+
+fn inspect_foreground() -> ElevatedStatus {
     let app_is_elevated = is_current_process_elevated();
     if app_is_elevated {
         return ElevatedStatus {
@@ -236,6 +291,10 @@ pub fn detect_elevated_foreground() -> ElevatedStatus {
         CloseHandle(proc_handle);
     }
 
+    if process_name.as_deref().is_some_and(is_cs2) {
+        ELEVATED_GAME_PID.store(if elevated { pid } else { 0 }, Ordering::Relaxed);
+    }
+
     ElevatedStatus {
         app_is_elevated: false,
         foreground_is_elevated: elevated,
@@ -314,7 +373,8 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
 
     let result = if enabled {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let quoted = format!("\"{}\"", exe.to_string_lossy());
+        // Started by Windows itself: stay in the tray instead of opening a window at every login.
+        let quoted = format!("\"{}\" --minimized", exe.to_string_lossy());
         let data = to_wide(&quoted);
         // SAFETY: `hkey` is a live open registry key; `data` is valid NUL-terminated UTF-16.
         let set_status = unsafe {
@@ -571,6 +631,66 @@ pub fn ensure_cs2_foreground_win32() -> Result<(), String> {
     Ok(())
 }
 
+/// Colours the Windows 11 title bar like the app. Older Windows ignores the request.
+pub fn paint_title_bar(hwnd: isize, color: tauri::window::Color) {
+    // COLORREF is 0x00BBGGRR.
+    let value = u32::from(color.0) | (u32::from(color.1) << 8) | (u32::from(color.2) << 16);
+    for attribute in [DWMWA_CAPTION_COLOR, DWMWA_BORDER_COLOR] {
+        // SAFETY: `hwnd` is our own live window and `value` outlives the synchronous call.
+        unsafe {
+            DwmSetWindowAttribute(
+                hwnd as HWND,
+                attribute as u32,
+                (&value as *const u32).cast(),
+                size_of::<u32>() as u32,
+            );
+        }
+    }
+}
+
+/// Security for our named mutex and events: programs of the signed-in user may open them even
+/// when this copy runs as administrator. Otherwise the uninstaller could not ask it to quit.
+struct SharedObjectSecurity {
+    descriptor: PSECURITY_DESCRIPTOR,
+}
+
+impl SharedObjectSecurity {
+    fn new() -> Self {
+        let sddl = to_wide("D:(A;;GA;;;IU)(A;;GA;;;SY)(A;;GA;;;BA)S:(ML;;NW;;;ME)");
+        let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
+        // SAFETY: `sddl` is NUL-terminated; on success the descriptor is ours to free.
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                ptr::null_mut(),
+            );
+        }
+        Self { descriptor }
+    }
+
+    /// A null descriptor simply means the Windows default.
+    fn attributes(&self) -> SECURITY_ATTRIBUTES {
+        SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: self.descriptor,
+            bInheritHandle: FALSE,
+        }
+    }
+}
+
+impl Drop for SharedObjectSecurity {
+    fn drop(&mut self) {
+        if !self.descriptor.is_null() {
+            // SAFETY: Allocated by the conversion above and freed once.
+            unsafe {
+                LocalFree(self.descriptor);
+            }
+        }
+    }
+}
+
 /// Holds the running-instance mutex and quit event so `"Chaos Link.exe" --quit` (used by
 /// the NSIS uninstaller and upgrades) can request a clean shutdown and wait until the room
 /// is withdrawn and the process fully exits.
@@ -586,17 +706,22 @@ unsafe impl Send for ShutdownSignalGuard {}
 unsafe impl Sync for ShutdownSignalGuard {}
 
 impl ShutdownSignalGuard {
-    pub fn start_listener(on_quit: Box<dyn FnOnce() + Send + 'static>) -> Option<Self> {
+    pub fn start_listener(
+        on_quit: Box<dyn FnOnce() + Send + 'static>,
+        on_show: Box<dyn Fn() + Send + 'static>,
+    ) -> Option<Self> {
+        let security = SharedObjectSecurity::new();
+        let attributes = security.attributes();
         let mutex_name = to_wide(RUNNING_MUTEX_NAME);
         let event_name = to_wide(QUIT_EVENT_NAME);
 
         // SAFETY: Creates a named mutex held for the lifetime of this running instance.
-        let mutex_handle = unsafe { CreateMutexW(ptr::null(), TRUE, mutex_name.as_ptr()) };
+        let mutex_handle = unsafe { CreateMutexW(&attributes, TRUE, mutex_name.as_ptr()) };
         if mutex_handle.is_null() {
             return None;
         }
         // SAFETY: Creates a manual-reset named event initially nonsignaled.
-        let event_handle = unsafe { CreateEventW(ptr::null(), TRUE, FALSE, event_name.as_ptr()) };
+        let event_handle = unsafe { CreateEventW(&attributes, TRUE, FALSE, event_name.as_ptr()) };
         if event_handle.is_null() {
             // SAFETY: Close mutex on failure.
             unsafe {
@@ -621,6 +746,23 @@ impl ShutdownSignalGuard {
                     on_quit();
                 }
             });
+
+        let show_name = to_wide(SHOW_EVENT_NAME);
+        // SAFETY: Creates an auto-reset event that another launch signals to open our window.
+        let show_event = unsafe { CreateEventW(&attributes, FALSE, FALSE, show_name.as_ptr()) };
+        if !show_event.is_null() {
+            let show_event = show_event as usize;
+            let _ = std::thread::Builder::new()
+                .name("chaos-show-signal".to_string())
+                .spawn(move || loop {
+                    // SAFETY: The handle is owned by this thread and lives until the process ends.
+                    let waited = unsafe { WaitForSingleObject(show_event as HANDLE, u32::MAX) };
+                    if waited != WAIT_OBJECT_0 {
+                        break;
+                    }
+                    on_show();
+                });
+        }
 
         Some(Self {
             mutex_handle,
@@ -648,6 +790,28 @@ impl Drop for ShutdownSignalGuard {
             }
         }
     }
+}
+
+/// Asks a copy that is already running to open its window. Returns `false` if there is none.
+pub fn show_running_instance() -> bool {
+    let mutex_name = to_wide(RUNNING_MUTEX_NAME);
+    let show_name = to_wide(SHOW_EVENT_NAME);
+    // SAFETY: Opens named objects of a running copy, signals it and closes every handle once.
+    unsafe {
+        let mutex = OpenMutexW(PROCESS_SYNCHRONIZE, FALSE, mutex_name.as_ptr());
+        if mutex.is_null() {
+            return false;
+        }
+        CloseHandle(mutex);
+        let event = OpenEventW(EVENT_MODIFY_STATE, FALSE, show_name.as_ptr());
+        if event.is_null() {
+            return false;
+        }
+        AllowSetForegroundWindow(u32::MAX); // ASFW_ANY
+        SetEvent(event);
+        CloseHandle(event);
+    }
+    true
 }
 
 /// Invoked when the executable starts with `--quit`: signals any running Chaos Link instance

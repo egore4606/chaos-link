@@ -1,5 +1,6 @@
 use chaos_link_core::models::{AppState, Language, RoomStatus};
 use chaos_link_core::storage::StoragePaths;
+use std::sync::Mutex;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -7,19 +8,29 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 pub const MAIN_WINDOW_LABEL: &str = "main";
 pub const TRAY_ID: &str = "chaos-link-tray";
 
+/// The app's yellow. Shown before the page loads, and used for the Windows 11 title bar.
+const WINDOW_COLOR: tauri::window::Color = tauri::window::Color(0xFF, 0xC8, 0x1F, 0xFF);
+
 pub const MENU_OPEN: &str = "tray_open";
 pub const MENU_STATUS: &str = "tray_status";
 pub const MENU_PAUSE: &str = "tray_pause";
 pub const MENU_COPY_LINK: &str = "tray_copy_link";
 pub const MENU_QUIT: &str = "tray_quit";
 
+#[derive(Clone, PartialEq, Eq)]
 struct TrayLabels {
     open: &'static str,
     status: String,
     pause: &'static str,
     copy_link: &'static str,
     quit: &'static str,
+    can_pause: bool,
+    can_copy: bool,
 }
+
+/// What the tray menu currently shows, so it is rebuilt only when something visible changed.
+/// Replacing the menu while the user has it open would close it under the cursor.
+static SHOWN_LABELS: Mutex<Option<TrayLabels>> = Mutex::new(None);
 
 fn labels_for(state: &AppState) -> TrayLabels {
     let ru = state.settings.language == Language::Ru;
@@ -92,23 +103,27 @@ fn labels_for(state: &AppState) -> TrayLabels {
             "Copy invitation link"
         },
         quit: if ru { "Выход" } else { "Quit" },
+        can_pause: matches!(state.room_status, RoomStatus::Online { .. }),
+        can_copy: state.invitation.invitation_url.is_some(),
     }
 }
 
-pub fn build_tray_menu(app: &AppHandle, state: &AppState) -> tauri::Result<Menu<tauri::Wry>> {
-    let labels = labels_for(state);
-    let is_online = matches!(state.room_status, RoomStatus::Online { .. });
-    let has_link = state.invitation.invitation_url.is_some();
-
+fn build_tray_menu(app: &AppHandle, labels: &TrayLabels) -> tauri::Result<Menu<tauri::Wry>> {
     let open_item = MenuItem::with_id(app, MENU_OPEN, labels.open, true, None::<&str>)?;
     let status_item = MenuItem::with_id(app, MENU_STATUS, &labels.status, false, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
-    let pause_item = MenuItem::with_id(app, MENU_PAUSE, labels.pause, is_online, None::<&str>)?;
+    let pause_item = MenuItem::with_id(
+        app,
+        MENU_PAUSE,
+        labels.pause,
+        labels.can_pause,
+        None::<&str>,
+    )?;
     let copy_item = MenuItem::with_id(
         app,
         MENU_COPY_LINK,
         labels.copy_link,
-        has_link,
+        labels.can_copy,
         None::<&str>,
     )?;
     let sep2 = PredefinedMenuItem::separator(app)?;
@@ -134,7 +149,7 @@ pub fn init_tray(
     on_menu: impl Fn(&AppHandle, &str) + Send + Sync + 'static,
     on_open: impl Fn(&AppHandle) + Send + Sync + 'static,
 ) -> tauri::Result<TrayIcon> {
-    let menu = build_tray_menu(app, initial_state)?;
+    let menu = build_tray_menu(app, &labels_for(initial_state))?;
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
         .tooltip("Chaos Link")
@@ -162,12 +177,34 @@ pub fn init_tray(
 
 pub fn refresh_tray_menu(app: &AppHandle, state: &AppState) {
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        if let Ok(menu) = build_tray_menu(app, state) {
+        let labels = labels_for(state);
+        {
+            let mut shown = match SHOWN_LABELS.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            if shown.as_ref() == Some(&labels) {
+                return;
+            }
+            *shown = Some(labels.clone());
+        }
+        if let Ok(menu) = build_tray_menu(app, &labels) {
             let _ = tray.set_menu(Some(menu));
         }
-        let labels = labels_for(state);
-        let _ = tray.set_tooltip(Some(format!("Chaos Link — {}", labels.status)));
+        let _ = tray.set_tooltip(Some(format!("Chaos Link. {}", labels.status)));
     }
+}
+
+/// Opens the main window from a tray click, a menu item or another process.
+///
+/// Creating a WebView2 window directly inside those callbacks deadlocks on Windows, because they
+/// run on the event loop that the new window waits for. A short-lived thread avoids that.
+pub fn open_main_window(app: &AppHandle, paths: &StoragePaths) {
+    let app = app.clone();
+    let paths = paths.clone();
+    std::thread::spawn(move || {
+        let _ = show_or_recreate_main_window(&app, &paths);
+    });
 }
 
 /// Shows the existing main WebView window or recreates it from scratch using the configured
@@ -188,9 +225,14 @@ pub fn show_or_recreate_main_window(app: &AppHandle, paths: &StoragePaths) -> ta
             .title("Chaos Link")
             .inner_size(1040.0, 740.0)
             .min_inner_size(760.0, 560.0)
+            .background_color(WINDOW_COLOR)
             .data_directory(webview_dir);
 
     let window = builder.build()?;
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        crate::platform::paint_title_bar(hwnd.0 as isize, WINDOW_COLOR);
+    }
     let _ = window.show();
     let _ = window.set_focus();
     Ok(())

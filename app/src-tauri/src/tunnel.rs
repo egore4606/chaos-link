@@ -64,6 +64,11 @@ pub struct RoomSupervisor {
 }
 
 impl RoomSupervisor {
+    /// True once the room gave up on its own (missing file, outdated version and so on).
+    pub fn is_finished(&self) -> bool {
+        self.task.is_finished()
+    }
+
     pub async fn stop(self) {
         let _ = self.stop_tx.send(true);
         let _ = self.task.await;
@@ -340,7 +345,8 @@ async fn run_room_loop(
                 let mut lines = BufReader::new(stdout).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
                     if let Some(url) = extract_tunnel_url(&line) {
-                        let _ = tx.send(url).await;
+                        // Never wait here: a full channel would stall cloudflared itself.
+                        let _ = tx.try_send(url);
                     }
                     if !line.trim().is_empty() {
                         log.log_line("INFO", "cloudflared", &line);
@@ -355,7 +361,8 @@ async fn run_room_loop(
                 let mut lines = BufReader::new(stderr).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
                     if let Some(url) = extract_tunnel_url(&line) {
-                        let _ = tx.send(url).await;
+                        // Never wait here: a full channel would stall cloudflared itself.
+                        let _ = tx.try_send(url);
                     }
                     if !line.trim().is_empty() {
                         log.log_line("INFO", "cloudflared", &line);
@@ -450,14 +457,28 @@ async fn run_room_loop(
                     break;
                 }
                 _ = tokio::time::sleep_until(next_action) => {
-                    let action_result = if announced_for_this_tunnel {
-                        if let Some(code) = registered_code.as_deref() {
-                            directory_client.renew(code).await
-                        } else {
-                            directory_client.register(&tunnel_url, &config.local_room).await
+                    let request = async {
+                        match registered_code.as_deref() {
+                            Some(code) if announced_for_this_tunnel => {
+                                directory_client.renew(code).await
+                            }
+                            _ => directory_client.register(&tunnel_url, &config.local_room).await,
                         }
-                    } else {
-                        directory_client.register(&tunnel_url, &config.local_room).await
+                    };
+                    // When the host presses Stop, give the request a short chance to finish, so
+                    // a room that has just been announced can still be withdrawn.
+                    let mut stop_watch = stop_rx.clone();
+                    let give_up = async move {
+                        while !*stop_watch.borrow() {
+                            if stop_watch.changed().await.is_err() {
+                                break;
+                            }
+                        }
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                    };
+                    let action_result = tokio::select! {
+                        result = request => result,
+                        _ = give_up => break,
                     };
 
                     match action_result {

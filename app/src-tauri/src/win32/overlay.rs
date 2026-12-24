@@ -15,19 +15,21 @@ use std::thread::JoinHandle;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect,
-    GetMonitorInfoW, InvalidateRect, MonitorFromWindow, SelectObject, SetBkMode, SetTextColor,
-    StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, DT_CENTER, DT_SINGLELINE,
-    DT_VCENTER, FW_BOLD, MONITORINFO, MONITOR_DEFAULTTOPRIMARY, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
+    GetMonitorInfoW, InvalidateRect, MonitorFromWindow, SelectObject, SetBkMode, SetStretchBltMode,
+    SetTextColor, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, DT_CENTER,
+    DT_SINGLELINE, DT_VCENTER, FW_BOLD, HALFTONE, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+    PAINTSTRUCT, SRCCOPY, TRANSPARENT,
 };
 use windows_sys::Win32::System::Diagnostics::Debug::Beep;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
-    GetMessageW, GetWindowLongPtrW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassExW,
-    SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, GWLP_USERDATA,
-    HWND_TOPMOST, MSG, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WM_CLOSE, WM_DESTROY,
-    WM_ERASEBKGND, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
+    GetForegroundWindow, GetMessageW, GetWindowLongPtrW, KillTimer, PostMessageW, PostQuitMessage,
+    RegisterClassExW, SetLayeredWindowAttributes, SetTimer, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, TranslateMessage, GWLP_USERDATA, HTTRANSPARENT, HWND_TOPMOST, LWA_ALPHA,
+    MA_NOACTIVATE, MSG, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WM_CLOSE, WM_DESTROY,
+    WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_NCHITTEST, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 use crate::win32::system::to_wide;
@@ -37,6 +39,10 @@ const ANIMATION_TIMER_ID: usize = 1;
 const MAX_ANIM_FRAMES: usize = 90;
 const MAX_RENDER_WIDTH: u32 = 1920;
 const MAX_RENDER_HEIGHT: u32 = 1080;
+/// Animations keep every frame in memory next to a running game: 90 frames at this size need
+/// about 120 MB, at full HD they would need 750 MB.
+const MAX_ANIM_WIDTH: u32 = 768;
+const MAX_ANIM_HEIGHT: u32 = 432;
 
 static REGISTER_CLASS_ONCE: Once = Once::new();
 static ACTIVE_OVERLAY_HWNDS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
@@ -157,6 +163,12 @@ fn rgba_to_cover_bgra(img: &RgbaImage, target_w: u32, target_h: u32) -> DecodedF
 }
 
 fn decode_screamer_frames(path: &Path, target_w: u32, target_h: u32) -> Option<Vec<DecodedFrame>> {
+    let shrink = (f64::from(MAX_ANIM_WIDTH) / f64::from(target_w))
+        .min(f64::from(MAX_ANIM_HEIGHT) / f64::from(target_h))
+        .min(1.0);
+    let anim_w = (f64::from(target_w) * shrink) as u32;
+    let anim_h = (f64::from(target_h) * shrink) as u32;
+
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -171,7 +183,7 @@ fn decode_screamer_frames(path: &Path, target_w: u32, target_h: u32) -> Option<V
                     let (num, den) = frame.delay().numer_denom_ms();
                     let delay = num.checked_div(den).unwrap_or(80).clamp(20, 2000);
                     let rgba = frame.into_buffer();
-                    let mut converted = rgba_to_cover_bgra(&rgba, target_w, target_h);
+                    let mut converted = rgba_to_cover_bgra(&rgba, anim_w, anim_h);
                     converted.delay_ms = delay;
                     frames.push(converted);
                 }
@@ -191,7 +203,7 @@ fn decode_screamer_frames(path: &Path, target_w: u32, target_h: u32) -> Option<V
                         let (num, den) = frame.delay().numer_denom_ms();
                         let delay = num.checked_div(den).unwrap_or(80).clamp(20, 2000);
                         let rgba = frame.into_buffer();
-                        let mut converted = rgba_to_cover_bgra(&rgba, target_w, target_h);
+                        let mut converted = rgba_to_cover_bgra(&rgba, anim_w, anim_h);
                         converted.delay_ms = delay;
                         frames.push(converted);
                     }
@@ -216,12 +228,20 @@ unsafe extern "system" fn overlay_wnd_proc(
 ) -> LRESULT {
     match msg {
         WM_ERASEBKGND => 1,
+        // Clicks go to the game underneath, and the overlay never takes the focus.
+        WM_NCHITTEST => HTTRANSPARENT as LRESULT,
+        WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
         WM_PAINT => {
             // SAFETY: Standard Win32 `BeginPaint` / `EndPaint` pair inside `WM_PAINT`.
             let mut ps: PAINTSTRUCT = unsafe { zeroed() };
             let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
             let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const OverlayContent;
-            let rect = ps.rcPaint;
+            // Always draw the whole window: scaling the picture into a partial update region would
+            // squash it.
+            let mut rect: RECT = ps.rcPaint;
+            unsafe {
+                GetClientRect(hwnd, &mut rect);
+            }
 
             if !ptr.is_null() {
                 // SAFETY: `GWLP_USERDATA` stores a valid pointer to `OverlayContent` owned by
@@ -300,6 +320,7 @@ unsafe extern "system" fn overlay_wnd_proc(
                             let dst_h = (rect.bottom - rect.top).max(1);
                             // SAFETY: `frame.bgra` holds exactly `width * height * 4` bytes.
                             unsafe {
+                                SetStretchBltMode(hdc, HALFTONE);
                                 StretchDIBits(
                                     hdc,
                                     rect.left,
@@ -432,7 +453,11 @@ fn spawn_overlay_window(
             let hwnd = unsafe {
                 let hinstance = GetModuleHandleW(ptr::null());
                 CreateWindowExW(
-                    WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+                    WS_EX_TOPMOST
+                        | WS_EX_TOOLWINDOW
+                        | WS_EX_NOACTIVATE
+                        | WS_EX_TRANSPARENT
+                        | WS_EX_LAYERED,
                     class_name.as_ptr(),
                     title.as_ptr(),
                     WS_POPUP,
@@ -458,6 +483,8 @@ fn spawn_overlay_window(
             // `GetMessageW` finishes so `WM_PAINT` / `WM_TIMER` never observe a dangling pointer.
             unsafe {
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, raw_content as isize);
+                // Only layered windows let clicks through to other programs. 255 is fully opaque.
+                SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
                 ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                 SetWindowPos(
                     hwnd,

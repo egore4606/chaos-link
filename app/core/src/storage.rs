@@ -321,15 +321,18 @@ pub fn load_or_initialize(
 }
 
 /// Removes all user configuration, secrets, default screamer files, and logs.
-/// WebView2 data directory is removed best-effort (or on exit once WebView closes).
+/// Every folder is attempted; the first failure is reported so the caller can retry.
 pub fn delete_user_data(paths: &StoragePaths) -> Result<(), StorageError> {
-    if paths.config_dir.exists() {
-        fs::remove_dir_all(&paths.config_dir)?;
+    let mut first_error = None;
+    for dir in [&paths.config_dir, &paths.data_dir] {
+        if let Err(err) = fs::remove_dir_all(dir) {
+            if err.kind() != std::io::ErrorKind::NotFound && first_error.is_none() {
+                first_error = Some(err);
+            }
+        }
     }
-    if paths.logs_dir().exists() {
-        let _ = fs::remove_dir_all(paths.logs_dir());
+    match first_error {
+        Some(err) => Err(err.into()),
+        None => Ok(()),
     }
-    let _ = fs::remove_file(paths.runtime_status_path());
-    let _ = fs::remove_dir_all(&paths.data_dir);
-    Ok(())
 }

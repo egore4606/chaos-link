@@ -1,6 +1,7 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
 
 /// Maximum single log file size (1 MiB) and file count (5) = 5 MiB total budget.
@@ -132,6 +133,7 @@ pub struct RotatingLogWriter {
     max_files: usize,
     redactor: std::sync::Arc<SecretRedactor>,
     lock: Mutex<()>,
+    closed: AtomicBool,
 }
 
 impl RotatingLogWriter {
@@ -152,7 +154,17 @@ impl RotatingLogWriter {
             max_files: max_files.max(2),
             redactor,
             lock: Mutex::new(()),
+            closed: AtomicBool::new(false),
         }
+    }
+
+    /// Stops all further writes, so nothing recreates the folder after the user deleted it.
+    pub fn close(&self) {
+        let _guard = match self.lock.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        self.closed.store(true, Ordering::SeqCst);
     }
 
     pub fn logs_dir(&self) -> &Path {
@@ -179,6 +191,9 @@ impl RotatingLogWriter {
             Ok(g) => g,
             Err(p) => p.into_inner(),
         };
+        if self.closed.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         fs::create_dir_all(&self.logs_dir)?;
         let current = self.current_log_path();
         let current_len = fs::metadata(&current).map(|m| m.len()).unwrap_or(0);

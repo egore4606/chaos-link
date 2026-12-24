@@ -316,8 +316,11 @@ pub struct ScreamerFoldersInfo {
 }
 
 /// Persistent non-secret settings saved in `%APPDATA%\ChaosLink\settings.json`.
+///
+/// Missing fields fall back to defaults, so a settings file from an older version stays valid
+/// after an update that adds a setting.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     pub schema_version: u32,
     pub language: Language,
@@ -336,6 +339,13 @@ pub struct AppSettings {
     pub screamer_sounds_dir: String,
     pub legacy_migration_done: bool,
     pub effects: BTreeMap<EffectId, EffectConfig>,
+}
+
+impl Default for AppSettings {
+    /// Empty room code and folders are filled in by `storage::load_or_initialize`.
+    fn default() -> Self {
+        Self::default_with(Language::Ru, String::new(), String::new(), String::new())
+    }
 }
 
 impl AppSettings {

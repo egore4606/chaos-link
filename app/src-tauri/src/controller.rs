@@ -228,23 +228,46 @@ impl AppController {
         if self.is_quitting() {
             return false;
         }
-        self.lock_data().settings.close_to_tray
+        // Before the consent screen is accepted there is nothing to keep running.
+        let d = self.lock_data();
+        d.settings.close_to_tray && d.settings.consent_accepted
     }
 
-    /// Called when the main window is closed into the tray. Marks tray explanation once.
-    pub fn on_minimized_to_tray(&self) {
-        let mut should_save = None;
+    /// The very first time the window is closed, the UI asks what closing should mean.
+    /// Returns `true` when the question has just been shown and the window must stay open.
+    /// A second click on the close button skips the question, so a broken page can never
+    /// trap the user.
+    pub fn ask_about_closing(&self) -> bool {
         {
             let mut d = self.lock_data();
-            if !d.settings.tray_explained {
-                d.settings.tray_explained = true;
-                d.show_tray_notice = true;
-                should_save = Some(d.settings.clone());
+            if d.settings.tray_explained || !d.settings.consent_accepted {
+                return false;
+            }
+            d.show_tray_notice = !d.show_tray_notice;
+            if !d.show_tray_notice {
+                return false;
             }
         }
-        if let Some(settings) = should_save {
-            let _ = save_settings(&self.paths, &settings);
+        self.emit_state();
+        true
+    }
+
+    /// Stores the answer to [`Self::ask_about_closing`] and carries it out.
+    pub async fn choose_close_behavior(&self, to_tray: bool) -> Result<(), String> {
+        let settings = {
+            let mut d = self.lock_data();
+            d.settings.tray_explained = true;
+            d.settings.close_to_tray = to_tray;
+            d.show_tray_notice = false;
+            d.settings.clone()
+        };
+        save_settings(&self.paths, &settings).map_err(|e| e.to_string())?;
+        if !to_tray {
+            self.graceful_shutdown().await;
+        } else if let Some(window) = self.app_handle.get_webview_window(MAIN_WINDOW_LABEL) {
+            window.destroy().map_err(|e| e.to_string())?;
         }
+        Ok(())
     }
 
     fn lock_data(&self) -> std::sync::MutexGuard<'_, MutableAppData> {
@@ -363,8 +386,13 @@ impl AppController {
         }
 
         let mut sup_slot = self.supervisor.lock().await;
-        if sup_slot.is_some() {
+        if self.is_quitting() || sup_slot.as_ref().is_some_and(|sup| !sup.is_finished()) {
             return Ok(self.snapshot());
+        }
+
+        // Opening the room is an explicit "go", even after an emergency stop.
+        if self.coordinator.is_paused() {
+            self.coordinator.set_paused(false, "Хозяин", now_unix_ms());
         }
 
         let (local_room, directory_url, directory_secret) = {
@@ -416,16 +444,19 @@ impl AppController {
     }
 
     pub async fn stop_room(&self) -> Result<AppState, String> {
-        self.cancel_pending_test_inner();
         self.engine.cancel_all();
+        self.cancel_pending_test_inner();
 
-        let existing = {
+        {
+            // Keep the slot locked until the old room is gone: a quick Stop, Start must not run
+            // two rooms at once.
             let mut sup_slot = self.supervisor.lock().await;
-            sup_slot.take()
-        };
-        if let Some(sup) = existing {
-            sup.stop().await;
+            if let Some(sup) = sup_slot.take() {
+                sup.stop().await;
+            }
         }
+        // A guest may have pressed a button while the room was closing.
+        self.engine.cancel_all();
         self.emit_state();
         Ok(self.snapshot())
     }
@@ -438,7 +469,9 @@ impl AppController {
             if delay > 0 {
                 tokio::time::sleep(Duration::from_millis(delay as u64)).await;
             }
-            if ctrl.engine.current_epoch() != epoch {
+            // The pause check covers a command accepted just before the host stopped everything
+            // whose task started just after.
+            if ctrl.engine.current_epoch() != epoch || ctrl.coordinator.is_paused() {
                 ctrl.coordinator.record_effect_result(
                     &accepted.event_id,
                     accepted.effect_id,
@@ -490,11 +523,12 @@ impl AppController {
     }
 
     pub fn set_paused(&self, paused: bool) -> AppState {
-        if paused {
-            self.cancel_pending_test_inner();
-            self.engine.cancel_all();
-        }
+        // Refuse new commands first, then cancel what is already running.
         self.coordinator.set_paused(paused, "Хозяин", now_unix_ms());
+        if paused {
+            self.engine.cancel_all();
+            self.cancel_pending_test_inner();
+        }
         self.logger.log_line(
             "INFO",
             "room",
@@ -509,9 +543,11 @@ impl AppController {
     }
 
     pub fn handle_emergency_stop(&self, actor: &str) -> AppState {
-        self.cancel_pending_test_inner();
+        // Release the keys before anything else, then again once new commands are refused.
         self.engine.cancel_all();
         self.coordinator.set_paused(true, actor, now_unix_ms());
+        self.engine.cancel_all();
+        self.cancel_pending_test_inner();
         self.logger.log_line(
             "WARN",
             "emergency",
@@ -522,8 +558,8 @@ impl AppController {
     }
 
     fn handle_session_lock(&self) {
-        self.cancel_pending_test_inner();
         self.engine.cancel_all();
+        self.cancel_pending_test_inner();
         self.logger.log_line(
             "INFO",
             "session",
@@ -546,11 +582,14 @@ impl AppController {
         ]);
 
         self.coordinator.change_guest_password(new_password.clone());
+        // Lock order everywhere is `data`, then `live`. Taking them the other way round here
+        // could freeze the app when a guest leaves at the same moment.
+        let base_url = self.lock_data().settings.directory_url.clone();
         {
             let mut live = self.lock_live();
             live.invitation.guest_password = new_password.clone();
-            if let Some(code) = &live.invitation.room_code {
-                let base_url = self.lock_data().settings.directory_url.clone();
+            let has_link = live.invitation.invitation_url.is_some();
+            if let Some(code) = live.invitation.room_code.as_ref().filter(|_| has_link) {
                 let join_url = format!("{}/join#room={code}", base_url.trim_end_matches('/'));
                 live.invitation.invitation_url =
                     Some(build_invitation_url(&join_url, &new_password));
@@ -860,6 +899,7 @@ impl AppController {
         let _ = self.stop_room().await;
         self.hooks.shutdown();
         let _ = set_autostart(false);
+        self.logger.close();
 
         // Destroy the WebView window first so WebView2 releases locks in `ChaosLink-data\webview`.
         if let Some(window) = self.app_handle.get_webview_window(MAIN_WINDOW_LABEL) {
@@ -870,22 +910,12 @@ impl AppController {
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
 
-        let mut last_err = None;
-        for _ in 0..8 {
-            match delete_user_data(&self.paths) {
-                Ok(()) => {
-                    last_err = None;
-                    break;
-                }
-                Err(e) => {
-                    last_err = Some(e.to_string());
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                }
+        // WebView2 helper processes may hold cache files for a moment longer.
+        for _ in 0..20 {
+            if delete_user_data(&self.paths).is_ok() {
+                break;
             }
-        }
-        if let Some(err) = last_err {
-            // Still exit cleanly even if WebView2 held a transient cache file.
-            let _ = err;
+            tokio::time::sleep(Duration::from_millis(250)).await;
         }
         self.app_handle.exit(0);
         Ok(())

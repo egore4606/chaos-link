@@ -50,10 +50,16 @@ pub fn open_path_in_shell(_target: &str) -> Result<(), String> {
     Ok(())
 }
 pub fn signal_running_instance_to_quit_and_wait() {}
+pub fn show_running_instance() -> bool {
+    false
+}
 
 pub struct ShutdownSignalGuard;
 impl ShutdownSignalGuard {
-    pub fn start_listener(_on_quit: Box<dyn FnOnce() + Send + 'static>) -> Option<Self> {
+    pub fn start_listener(
+        _on_quit: Box<dyn FnOnce() + Send + 'static>,
+        _on_show: Box<dyn Fn() + Send + 'static>,
+    ) -> Option<Self> {
         Some(Self)
     }
 }

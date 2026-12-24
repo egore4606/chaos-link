@@ -10,7 +10,16 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 
 use crate::win32::hooks::{clear_all_hook_masks_immediately, HookService, CHAOS_EXTRA_INFO};
 use crate::win32::overlay::{close_all_overlays, show_flash_overlay, show_screamer_overlay};
-use crate::win32::system::ensure_cs2_foreground_win32;
+use crate::win32::system::{ensure_cs2_foreground_win32, foreground_rejects_input};
+
+/// Windows drops our input silently when the active window runs as administrator, so report the
+/// failure instead of claiming that the effect worked. Releasing keys is never refused.
+fn refuse_if_foreground_is_elevated() -> Result<(), String> {
+    if foreground_rejects_input() {
+        return Err("Игра запущена от имени администратора".to_string());
+    }
+    Ok(())
+}
 
 static PANIC_RELEASE_BACKEND: OnceLock<Arc<Win32InputBackend>> = OnceLock::new();
 
@@ -94,6 +103,7 @@ impl Win32InputBackend {
 
 impl InputBackend for Win32InputBackend {
     fn key_down(&self, key: KeyCode) -> Result<(), String> {
+        refuse_if_foreground_is_elevated()?;
         Self::send_single_input(Self::make_key_input(key, false))
     }
 
@@ -102,6 +112,7 @@ impl InputBackend for Win32InputBackend {
     }
 
     fn mouse_move_relative(&self, dx: i32, dy: i32) -> Result<(), String> {
+        refuse_if_foreground_is_elevated()?;
         Self::send_single_input(Self::make_mouse_input(dx, dy, MOUSEEVENTF_MOVE))
     }
 
@@ -110,6 +121,7 @@ impl InputBackend for Win32InputBackend {
             MouseButton::Left => MOUSEEVENTF_LEFTDOWN,
             MouseButton::Right => MOUSEEVENTF_RIGHTDOWN,
         };
+        refuse_if_foreground_is_elevated()?;
         Self::send_single_input(Self::make_mouse_input(0, 0, flag))
     }
 
@@ -123,7 +135,10 @@ impl InputBackend for Win32InputBackend {
 
     fn apply_blocked_key_mask(&self, mask: u64) -> Result<(), String> {
         self.hooks.set_blocked_key_mask(mask);
-        Ok(())
+        if mask == 0 {
+            return Ok(());
+        }
+        refuse_if_foreground_is_elevated()
     }
 
     fn set_mouse_move_blocked(&self, blocked: bool) -> Result<(), String> {

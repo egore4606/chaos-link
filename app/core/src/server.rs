@@ -241,7 +241,7 @@ async fn handle_socket(
 
     let (mut ws_sink, mut ws_stream) = socket.split();
 
-    let writer = tokio::spawn(async move {
+    let mut writer = tokio::spawn(async move {
         let mut keepalive = tokio::time::interval(Duration::from_secs(20));
         keepalive.tick().await;
         loop {
@@ -274,7 +274,24 @@ async fn handle_socket(
     });
 
     let mut budget = MessageBudget::new();
-    while let Some(frame) = ws_stream.next().await {
+    let mut writer_done = false;
+    loop {
+        let frame = tokio::select! {
+            frame = ws_stream.next() => match frame {
+                Some(frame) => frame,
+                None => break,
+            },
+            _ = &mut writer => {
+                // We closed the connection (new password, room stopped) or the phone vanished.
+                // Leave a moment for the closing handshake, then drop the socket.
+                writer_done = true;
+                let _ = tokio::time::timeout(Duration::from_secs(2), async {
+                    while let Some(Ok(_)) = ws_stream.next().await {}
+                })
+                .await;
+                break;
+            }
+        };
         match frame {
             Ok(Message::Text(text)) => {
                 if text.len() > MAX_WS_MESSAGE_BYTES {
@@ -313,9 +330,17 @@ async fn handle_socket(
         }
     }
 
+    // Remove the guest first: the coordinator holds a sender too, so waiting for the writer
+    // before this would keep the guest on the list until the next keepalive.
     drop(tx);
-    let _ = writer.await;
     ctx.coordinator.remove_guest(&guest_id, now_unix_ms());
+    if !writer_done
+        && tokio::time::timeout(Duration::from_secs(5), &mut writer)
+            .await
+            .is_err()
+    {
+        writer.abort();
+    }
     info!("Guest disconnected: name={name}, id={guest_id}");
     (ctx.on_state_changed)();
 }

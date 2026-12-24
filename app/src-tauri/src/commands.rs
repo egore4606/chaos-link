@@ -201,6 +201,14 @@ pub fn dismiss_tray_notice(ctrl: State<'_, SharedController>) -> AppState {
 }
 
 #[tauri::command]
+pub async fn choose_close_behavior(
+    ctrl: State<'_, SharedController>,
+    to_tray: bool,
+) -> Result<(), String> {
+    ctrl.choose_close_behavior(to_tray).await
+}
+
+#[tauri::command]
 pub fn clear_journal(ctrl: State<'_, SharedController>) -> AppState {
     ctrl.clear_journal()
 }

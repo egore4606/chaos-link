@@ -1249,3 +1249,126 @@ async fn live_ws_server_endpoints_security_and_protocol() {
     let _ = tx_stop.send(true);
     let _ = handle.await;
 }
+
+// ---------------------------------------------------------------------------
+// 8. Regressions found in review
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn guests_leave_the_list_at_once_even_if_the_phone_just_vanishes() {
+    let defaults = AppSettings::default_with(Language::Ru, "K7M2".into(), "".into(), "".into());
+    let coordinator = Arc::new(RoomCoordinator::new(
+        "K7M2".into(),
+        "friend-access".into(),
+        defaults.effects,
+    ));
+    let ctx = Arc::new(RoomServerContext {
+        coordinator: Arc::clone(&coordinator),
+        guard: Arc::new(ConnectionGuard::new(None, false)),
+        directory_secret: None,
+        on_trigger: Arc::new(|_| {}),
+        on_state_changed: Arc::new(|| {}),
+    });
+    let (_stop, rx_stop) = watch::channel(false);
+    let bind: SocketAddr = ([127, 0, 0, 1], 0).into();
+    let (addr, _handle) = start_room_server(bind, ctx, rx_stop).await.unwrap();
+
+    let wait_for = |expected: usize| {
+        let coordinator = Arc::clone(&coordinator);
+        async move {
+            for _ in 0..100 {
+                if coordinator.controller_count() == expected {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            panic!(
+                "expected {expected} guests, still {}",
+                coordinator.controller_count()
+            );
+        }
+    };
+
+    for polite in [true, false] {
+        let url = format!("ws://{addr}/ws?room=K7M2&role=controller&name=Max");
+        let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+        socket
+            .send(tokio_tungstenite::tungstenite::Message::Text(
+                json!({"type": "auth", "token": "friend-access"})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+        wait_for(1).await;
+        if polite {
+            socket.close(None).await.unwrap();
+        } else {
+            drop(socket);
+        }
+        // Two seconds are allowed above; the old code needed up to twenty.
+        wait_for(0).await;
+    }
+}
+
+#[test]
+fn settings_from_another_version_keep_their_values() {
+    let dir = TempDir::new().unwrap();
+    let paths = StoragePaths::new(dir.path().join("config"), dir.path().join("data"));
+    fs::create_dir_all(&paths.config_dir).unwrap();
+    fs::write(
+        paths.settings_path(),
+        r#"{"language":"en","consentAccepted":true,"localRoom":"ABCD","somethingNew":1,
+            "effects":{"jump":{"enabled":false,"cooldownSeconds":7,"durationSeconds":0}}}"#,
+    )
+    .unwrap();
+
+    let loaded = load_or_initialize(&paths, &PlainSecretProtector, Language::Ru).unwrap();
+    assert!(loaded.corrupt_files.is_empty());
+    assert_eq!(loaded.settings.language, Language::En);
+    assert!(loaded.settings.consent_accepted);
+    assert_eq!(loaded.settings.local_room, "ABCD");
+    assert_eq!(loaded.settings.effects.len(), 11);
+    assert!(!loaded.settings.effects[&EffectId::Jump].enabled);
+    assert_eq!(loaded.settings.emergency_hotkey, "Ctrl+Shift+F12");
+    assert!(!loaded.settings.screamer_images_dir.is_empty());
+}
+
+#[tokio::test]
+async fn a_cancelled_effect_leaves_no_watchdog_behind() {
+    let backend = Arc::new(FakeInputBackend::new(true));
+    let engine = Arc::new(EffectEngine::with_timings(
+        backend.clone(),
+        EffectTimings {
+            min_timed_ms: 100,
+            watchdog_margin_ms: 50,
+            ..fast_timings()
+        },
+    ));
+    let running = Arc::clone(&engine);
+    let task = tokio::spawn(async move {
+        let nowhere = PathBuf::new();
+        let epoch = running.current_epoch();
+        running
+            .execute(EffectId::HoldCtrl, 100, 1, &nowhere, &nowhere, epoch)
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    task.abort();
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert_eq!(backend.snapshot_clean(), (true, 0, false, false, 0));
+    // A late watchdog would release the keys of whatever effect runs by then.
+    assert!(!backend.actions().contains(&FakeAction::ReleaseAll));
+}
+
+#[test]
+fn a_closed_log_does_not_recreate_a_deleted_folder() {
+    let dir = TempDir::new().unwrap();
+    let logs = dir.path().join("logs");
+    let writer = RotatingLogWriter::new(logs.clone(), Arc::new(SecretRedactor::new()));
+    writer.log_line("INFO", "app", "before");
+    writer.close();
+    fs::remove_dir_all(&logs).unwrap();
+    writer.log_line("INFO", "app", "after");
+    assert!(!logs.exists());
+}
