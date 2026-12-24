@@ -96,7 +96,7 @@ function defaultSettings(language: Language): AppSettings {
 function makeBaseState(language: Language): AppState {
   const settings = defaultSettings(language)
   return {
-    appVersion: '1.0.0',
+    appVersion: '1.0.1',
     serverTime: Date.now(),
     roomStatus: { kind: 'stopped' },
     paused: false,
