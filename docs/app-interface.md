@@ -55,14 +55,14 @@ All commands are invoked via `app/ui/src/api.ts`. Argument keys follow Tauri's c
 | `update_effect_config` | `{ effectId: EffectId, patch: EffectConfigPatch }` | `AppState` | Updates `enabled`, `cooldownSeconds` (`0..3600`), and/or `durationSeconds` (clamped to the effect's supported bounds) and persists settings. Disabled effects are removed from guest snapshots and rejected if triggered. |
 | `test_effect` | `{ effectId: EffectId }` | `AppState` | Starts a 3-second countdown (`pendingTest`), then executes the effect natively and records the outcome in the journal. Works even while the room is stopped. |
 | `cancel_test_effect` | — | `AppState` | Cancels an active 3-second effect test countdown before execution. |
-| `update_settings` | `{ patch: SettingsPatch }` | `AppState` | Updates any subset of `language`, `startWithWindows` (syncs HKCU `Run`), `autoStartRoom`, `closeToTray`, `emergencyHotkey` (validates and re-registers global Win32 hotkey), `checkUpdates`, `screamerImagesDir`, `screamerSoundsDir`. |
+| `update_settings` | `{ patch: SettingsPatch }` | `AppState` | Updates any subset of `language`, `startWithWindows` (syncs HKCU `Run`), `autoStartRoom`, `closeToTray`, `emergencyHotkey` (validates and re-registers global Win32 hotkey), `checkUpdates`, `updateChannel` (`'stable' \| 'beta'`, clears the current offer), `screamerImagesDir`, `screamerSoundsDir`. |
 | `open_screamer_folder` | `{ kind: 'images' \| 'sounds' }` | `void` | Creates the folder if missing and opens it in Windows Explorer. |
 | `choose_screamer_folder` | `{ kind: 'images' \| 'sounds' }` | `AppState \| null` | Opens a native folder picker dialog; saves and returns updated state or `null` if cancelled. |
 | `refresh_screamer_counts` | — | `AppState` | Rescans configured screamer folders and updates `screamerFolders.imageCount` and `soundCount`. |
 | `export_diagnostics` | — | `string \| null` | Opens a native Save dialog and writes a `.zip` containing `diagnostics.json`, `settings-sanitized.json`, and rotated `logs/*.log` with all secrets/passwords redacted. Returns saved path or `null` if cancelled. |
 | `delete_all_data` | — | `void` | Stops room (withdrawing from website), removes HKCU autostart, deletes `%APPDATA%\ChaosLink` and `%LOCALAPPDATA%\ChaosLink-data`, and exits cleanly. |
 | `restart_as_administrator` | — | `void` | Launches an elevated copy via UAC (`runas` with `--wait-pid`), then withdraws the room and exits the current instance cleanly. If UAC is cancelled, returns an error and leaves the current instance running. |
-| `check_for_updates` | `{ force: boolean }` | `AppState` | Checks GitHub Releases API (`releases/latest`) for a newer semver release. When `force` is `false`, runs at most once per 24 hours and only if `settings.checkUpdates` is `true`. Never downloads binaries. |
+| `check_for_updates` | `{ force: boolean }` | `AppState` | Asks the GitHub Releases API for a newer version: `releases/latest` on the stable channel, the list with prereleases on the beta channel. When `force` is `false`, runs only if `settings.checkUpdates` is `true` and at most once per 24 hours (beta: once per hour); when `true`, a failed request is an error. A host who leaves the beta is offered the stable version even if it is older (`updateAvailable.backToStable`). Never downloads binaries. |
 | `open_update_page` | — | `void` | Opens `updateAvailable.releaseUrl` (validated `https://github.com/egore4606/chaos-link/...`) in the default browser. |
 | `run_legacy_migration` | `{ removeOld: boolean }` | `AppState` | Copies and SHA-256-verifies screamer files from the old Inno Setup install (`%LOCALAPPDATA%\ChaosLink`), imports `DirectorySecret`, room code, guest password, and stored cooldowns into DPAPI/settings, and — only after every verification passes — runs the old Inno uninstaller if `removeOld` is `true`. |
 | `dismiss_legacy_migration` | — | `AppState` | Hides the legacy migration banner and marks migration skipped/done. |
@@ -109,7 +109,7 @@ export interface AppState {
   screamerFolders: ScreamerFoldersInfo // imagesDir, soundsDir, imageCount, soundCount
   elevated: ElevatedStatus            // appIsElevated, foregroundIsElevated, foregroundProcess
   hotkey: HotkeyStatus                // shortcut, registered, conflict, error
-  updateAvailable: UpdateInfo | null  // version, releaseUrl, publishedAt
+  updateAvailable: UpdateInfo | null  // version, releaseUrl, publishedAt, beta, backToStable
   legacyMigration: LegacyMigrationInfo | null
   corruptFiles: CorruptFileNotice[]   // quarantined corrupt settings/secrets notices
   showTrayNotice: boolean             // first press of the close button: ask whether to stay in the tray or quit
@@ -131,3 +131,7 @@ The backend emits structured `RoomError.code` values so the UI renders localized
 ### Countdown Synchronization
 
 All timestamps (`serverTime`, `nextAvailableAt`, `activeUntil`, `blockedUntil`, `pendingTest.executeAt`, `joinedAt`, `lastActionAt`, `journal[].timestamp`) are Unix epoch milliseconds. Compute `offset = state.serverTime - Date.now()` on each snapshot and compare target timestamps against `Date.now() + offset` so countdowns remain accurate even if system clocks skew.
+
+## Stable and beta releases
+
+A tag like `v1.1.0` becomes a normal release, a tag like `v1.1.0-beta.1` a GitHub prerelease. The version in `app/` must match the tag. Installed copies on the stable channel never see prereleases. Settings written by a newer test build stay readable: unknown fields and effects are skipped.

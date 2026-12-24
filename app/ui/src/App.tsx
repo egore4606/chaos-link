@@ -7,7 +7,7 @@ import { JournalPage } from './JournalPage'
 import { RoomPage } from './RoomPage'
 import { SettingsPage } from './SettingsPage'
 import type { AppState, EffectId, Language, MockScenario } from './types'
-import { Combo, Dialog, type Page } from './ui'
+import { Combo, Dialog, offerTitle, type Page } from './ui'
 
 type Tab = keyof Dictionary['tabs']
 const TABS: Tab[] = ['room', 'effects', 'journal', 'settings']
@@ -116,7 +116,7 @@ function Notices({ state, t, api, run, onHotkey }: Page & { onHotkey(): void }) 
     if (old.status === 'failed') add('old', 'bad', t.notices.migrationFailed, old.error ?? '', choices)
     if (old.status === 'completed') add('old', 'info', t.notices.migrated, '', <button className="chip" onClick={() => void run(api.dismissLegacyMigration())}>{t.hide}</button>)
   }
-  if (updateAvailable && hiddenUpdate !== updateAvailable.version) add('update', 'info', t.notices.update(updateAvailable.version), t.notices.updateText, <><button className="chip strong" onClick={() => void run(api.openUpdatePage())}>{t.notices.download}</button><button className="chip" onClick={() => setHiddenUpdate(updateAvailable.version)}>{t.hide}</button></>)
+  if (updateAvailable && hiddenUpdate !== updateAvailable.version) add('update', 'info', offerTitle(updateAvailable, t), updateAvailable.backToStable ? t.notices.backToStableText : updateAvailable.beta ? t.notices.updateBetaText : t.notices.updateText, <><button className="chip strong" onClick={() => void run(api.openUpdatePage())}>{t.notices.download}</button><button className="chip" onClick={() => setHiddenUpdate(updateAvailable.version)}>{t.hide}</button></>)
   return items.length ? <div className="notices">{items}</div> : null
 }
 

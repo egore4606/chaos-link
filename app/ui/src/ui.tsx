@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Dictionary } from './i18n/en'
-import type { AppApi, AppState, EffectId, Language } from './types'
+import type { AppApi, AppState, EffectId, Language, UpdateInfo } from './types'
 
 export type Group = 'move' | 'weapon' | 'screen'
 /** Same order and colours as the keys friends see on the website. */
@@ -92,3 +92,6 @@ export function ago(ms: number, t: Dictionary): string {
   if (ms < 3000) return t.time.now
   return t.time.ago(ms < 60_000 ? t.time.seconds(Math.floor(ms / 1000)) : ms < 3_600_000 ? t.time.minutes(Math.floor(ms / 60_000)) : t.time.hours(Math.floor(ms / 3_600_000)))
 }
+
+export const offerTitle = (offer: UpdateInfo, t: Dictionary) =>
+  (offer.backToStable ? t.notices.backToStable : offer.beta ? t.notices.updateBeta : t.notices.update)(offer.version)

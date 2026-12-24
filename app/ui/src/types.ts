@@ -1,5 +1,8 @@
 export type Language = 'ru' | 'en'
 
+/** Which releases the app offers. */
+export type UpdateChannel = 'stable' | 'beta'
+
 export type EffectId =
   | 'knife'
   | 'reload'
@@ -111,6 +114,10 @@ export interface UpdateInfo {
   version: string
   releaseUrl: string
   publishedAt: string | null
+  /** A test build. */
+  beta: boolean
+  /** The normal version is older than the installed test build. */
+  backToStable: boolean
 }
 
 export interface CorruptFileNotice {
@@ -156,6 +163,7 @@ export interface AppSettings {
   trayExplained: boolean
   emergencyHotkey: string
   checkUpdates: boolean
+  updateChannel: UpdateChannel
   lastUpdateCheckAt: number | null
   directoryUrl: string
   localRoom: string
@@ -199,6 +207,7 @@ export interface SettingsPatch {
   closeToTray?: boolean
   emergencyHotkey?: string
   checkUpdates?: boolean
+  updateChannel?: UpdateChannel
   screamerImagesDir?: string
   screamerSoundsDir?: string
 }

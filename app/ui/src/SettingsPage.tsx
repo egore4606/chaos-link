@@ -1,22 +1,30 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Language, SettingsPatch } from './types'
-import { Combo, Dialog, Switch, type Page } from './ui'
+import type { Language, SettingsPatch, UpdateChannel } from './types'
+import { Combo, Dialog, offerTitle, Switch, type Page } from './ui'
 
 export function SettingsPage(page: Page) {
   const { state, t, lang, api, run } = page
   const { settings } = state
-  const [checking, setChecking] = useState<'no' | 'now' | 'done'>('no')
+  const [checking, setChecking] = useState<'no' | 'now' | 'done' | 'failed'>('no')
   const [saved, setSaved] = useState('')
   const [deleting, setDeleting] = useState(false)
+  const offer = state.updateAvailable && offerTitle(state.updateAvailable, t)
   const save = (patch: SettingsPatch) => void run(api.updateSettings(patch))
-  const check = async () => { setChecking('now'); setChecking(await run(api.checkForUpdates(true)) ? 'done' : 'no') }
+  const check = async () => {
+    setChecking('now')
+    // Being offline is no fault of the program, so it is said here and not in the error box.
+    setChecking(await api.checkForUpdates(true).then(() => 'done' as const, () => 'failed' as const))
+  }
+  const choose = async (updateChannel: UpdateChannel) => { if (await run(api.updateSettings({ updateChannel }))) await check() }
   const flag = (name: 'startWithWindows' | 'autoStartRoom' | 'closeToTray' | 'checkUpdates') =>
     <Switch title={t.settings[name]} note={t.settings[`${name}Note`]} checked={settings[name]} onChange={next => save({ [name]: next })}/>
   return <div className="desk settings">
     <div>
       <section><h2>{t.settings.launch}</h2>{flag('startWithWindows')}{flag('autoStartRoom')}{flag('closeToTray')}</section>
       <section><h2>{t.settings.updates}</h2>{flag('checkUpdates')}
-        <div className="row"><span><b>{t.settings.version(state.appVersion)}</b>{checking === 'done' && !state.updateAvailable && <small role="status">{t.settings.upToDate}</small>}</span>
+        <div className="row"><span id="channel"><b>{t.settings.channel}</b><small>{t.settings.channelNote[settings.updateChannel]}</small></span>
+          <div className="choice small" role="radiogroup" aria-labelledby="channel">{(['stable', 'beta'] as const).map(id => <label key={id}><input type="radio" name="channel" checked={settings.updateChannel === id} onChange={() => void choose(id)}/><span>{t.settings[id]}</span></label>)}</div></div>
+        <div className="row"><span><b>{t.settings.version(state.appVersion)}</b>{checking === 'done' && <small role="status">{offer ?? t.settings.upToDate}</small>}{checking === 'failed' && <small role="status">{t.settings.checkFailed}</small>}</span>
           <button className="chip" disabled={checking === 'now'} onClick={() => void check()}>{checking === 'now' ? t.settings.checking : t.settings.checkNow}</button></div></section>
     </div>
     <div>

@@ -18,7 +18,7 @@ use chaos_link_core::logging::{RotatingLogWriter, SecretRedactor};
 use chaos_link_core::migration::{apply_legacy_migration, inspect_legacy_install};
 use chaos_link_core::models::{
     AppSettings, EffectConfig, EffectId, ElevatedStatus, HotkeyStatus, JournalEntry, Language,
-    RoomStatus, ScreamerFoldersInfo,
+    RoomStatus, ScreamerFoldersInfo, UpdateChannel,
 };
 use chaos_link_core::room::{
     now_unix_ms, OutboundWsMessage, RoomCoordinator, PERMANENT_BLOCK_UNTIL,
@@ -28,7 +28,7 @@ use chaos_link_core::storage::{
     delete_user_data, generate_directory_secret, generate_guest_password, generate_room_code,
     load_or_initialize, load_secrets, save_settings, PlainSecretProtector, StoragePaths,
 };
-use chaos_link_core::updates::{parse_github_release, should_auto_check};
+use chaos_link_core::updates::{choose_update, should_auto_check};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -1070,11 +1070,43 @@ fn logging_redacts_secrets_rotates_and_diagnostics_zip_is_clean() {
 }
 
 #[test]
+fn settings_of_a_newer_test_build_survive_going_back() {
+    let mut newer = serde_json::to_value(AppSettings::default()).unwrap();
+    newer["effects"]["from_the_future"] =
+        json!({ "enabled": true, "cooldownSeconds": 5, "durationSeconds": 5 });
+    newer["effects"]["jump"]["cooldownSeconds"] = json!(77);
+    newer["unknownSetting"] = json!(1);
+    let read: AppSettings = serde_json::from_value(newer).unwrap();
+    assert_eq!(read.effects, {
+        let mut expected = AppSettings::default().effects;
+        expected.get_mut(&EffectId::Jump).unwrap().cooldown_seconds = 77;
+        expected
+    });
+    let old: AppSettings = serde_json::from_value(json!({ "schemaVersion": 1 })).unwrap();
+    assert_eq!(old.update_channel, UpdateChannel::default());
+}
+
+#[test]
 fn update_checker_and_hotkey_parser() {
-    assert!(should_auto_check(true, None, 1_000));
-    assert!(!should_auto_check(false, None, 1_000));
-    assert!(!should_auto_check(true, Some(1_000), 1_000 + 3_600_000));
-    assert!(should_auto_check(true, Some(1_000), 1_000 + 86_400_000));
+    assert!(should_auto_check(true, UpdateChannel::Stable, None, 1_000));
+    assert!(!should_auto_check(
+        false,
+        UpdateChannel::Stable,
+        None,
+        1_000
+    ));
+    assert!(!should_auto_check(
+        true,
+        UpdateChannel::Stable,
+        Some(1_000),
+        1_000 + 3_600_000
+    ));
+    assert!(should_auto_check(
+        true,
+        UpdateChannel::Stable,
+        Some(1_000),
+        1_000 + 86_400_000
+    ));
 
     let newer = json!({
         "tag_name": "v1.2.0",
@@ -1083,7 +1115,7 @@ fn update_checker_and_hotkey_parser() {
         "draft": false,
         "prerelease": false
     });
-    let info = parse_github_release(&newer.to_string(), "1.0.0")
+    let info = choose_update(&newer.to_string(), "1.0.0", UpdateChannel::Stable)
         .unwrap()
         .unwrap();
     assert_eq!(info.version, "1.2.0");
@@ -1092,15 +1124,57 @@ fn update_checker_and_hotkey_parser() {
         "tag_name": "v1.0.0",
         "html_url": "https://github.com/egore4606/chaos-link/releases/tag/v1.0.0"
     });
-    assert!(parse_github_release(&same.to_string(), "1.0.0")
-        .unwrap()
-        .is_none());
+    assert!(
+        choose_update(&same.to_string(), "1.0.0", UpdateChannel::Stable)
+            .unwrap()
+            .is_none()
+    );
 
     let bad_host = json!({
         "tag_name": "v2.0.0",
         "html_url": "https://evil.example/download.exe"
     });
-    assert!(parse_github_release(&bad_host.to_string(), "1.0.0").is_err());
+    assert!(choose_update(&bad_host.to_string(), "1.0.0", UpdateChannel::Stable).is_err());
+
+    // Test builds are offered only to those who asked for them.
+    assert!(should_auto_check(
+        true,
+        UpdateChannel::Beta,
+        Some(1_000),
+        1_000 + 3_600_000
+    ));
+    let release = |tag: &str, prerelease: bool| {
+        json!({
+            "tag_name": tag,
+            "html_url": format!("https://github.com/egore4606/chaos-link/releases/tag/{tag}"),
+            "prerelease": prerelease
+        })
+    };
+    let list = json!([
+        release("v1.1.0-beta.2", true),
+        release("v1.1.0-beta.10", true),
+        release("nightly", true),
+        release("v1.0.2", false),
+        { "tag_name": "v9.0.0", "html_url": "https://github.com/egore4606/chaos-link/x", "draft": true }
+    ])
+    .to_string();
+    let offer = |body: &str, current: &str, channel| choose_update(body, current, channel).unwrap();
+    let beta = offer(&list, "1.0.2", UpdateChannel::Beta).unwrap();
+    assert_eq!(beta.version, "1.1.0-beta.10");
+    assert!(beta.beta && !beta.back_to_stable);
+    assert!(offer(&list, "1.1.0-beta.10", UpdateChannel::Beta).is_none());
+    let stable = release("v1.0.2", false).to_string();
+    let back = offer(&stable, "1.1.0-beta.2", UpdateChannel::Stable).unwrap();
+    assert!(back.back_to_stable && !back.beta && back.version == "1.0.2");
+    let finished = release("v1.1.0", false).to_string();
+    let done = offer(&finished, "1.1.0-beta.10", UpdateChannel::Stable).unwrap();
+    assert!(!done.back_to_stable && done.version == "1.1.0");
+    assert!(offer(
+        &release("v2.0.0-beta.1", true).to_string(),
+        "1.0.2",
+        UpdateChannel::Stable
+    )
+    .is_none());
 
     let spec = parse_hotkey("ctrl + shift + f12").unwrap();
     assert!(spec.ctrl && spec.shift && !spec.alt && !spec.win);

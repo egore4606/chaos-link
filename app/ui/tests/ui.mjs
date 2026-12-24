@@ -78,6 +78,17 @@ const tests = {
     await app.page.getByRole('dialog').waitFor({ state: 'detached' })
     await app.done()
   },
+  async 'test builds are offered only after choosing them'() {
+    const app = await open()
+    await app.tab('Настройки')
+    await app.button('Проверить сейчас').click()
+    await app.see('У тебя последняя версия')
+    await app.page.getByText('Бета', { exact: true }).click()
+    await app.page.locator('.notice', { hasText: 'Готова бета 9.1.0-beta.1' }).waitFor()
+    await app.page.getByText('Основные', { exact: true }).click()
+    await app.page.locator('.notice', { hasText: 'Готова бета' }).waitFor({ state: 'detached' })
+    await app.done()
+  },
   async 'an effect can be turned off, adjusted and tried'() {
     const app = await open()
     await app.tab('Эффекты')
