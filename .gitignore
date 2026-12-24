@@ -1,4 +1,5 @@
 **/bin/
+!app/core/src/bin/
 **/obj/
 **/node_modules/
 apps/server/wwwroot/

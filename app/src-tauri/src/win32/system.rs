@@ -15,7 +15,7 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
 use windows_sys::Win32::Security::{
-    GetTokenInformation, OpenProcessToken, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+    GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
 };
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
@@ -23,8 +23,9 @@ use windows_sys::Win32::System::Registry::{
 };
 use windows_sys::Win32::System::Threading::{
     CreateEventW, CreateMutexW, GetCurrentProcess, OpenEventW, OpenMutexW, OpenProcess,
-    QueryFullProcessImageNameW, ReleaseMutex, SetEvent, WaitForSingleObject, CREATE_NO_WINDOW,
-    EVENT_MODIFY_STATE, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, SYNCHRONIZE,
+    OpenProcessToken, QueryFullProcessImageNameW, ReleaseMutex, SetEvent, WaitForSingleObject,
+    CREATE_NO_WINDOW, EVENT_MODIFY_STATE, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE,
 };
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -275,8 +276,8 @@ pub fn launch_elevated_self() -> Result<(), String> {
 
 /// Waits up to `timeout_ms` for a previous instance PID to exit (used by `--wait-pid`).
 pub fn wait_for_pid_exit(pid: u32, timeout_ms: u32) {
-    // SAFETY: Opens the target PID strictly for `SYNCHRONIZE` wait.
-    let handle = unsafe { OpenProcess(SYNCHRONIZE, FALSE, pid) };
+    // SAFETY: Opens the target PID strictly for `PROCESS_SYNCHRONIZE` wait.
+    let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, FALSE, pid) };
     if handle.is_null() {
         return;
     }
@@ -667,7 +668,7 @@ pub fn signal_running_instance_to_quit_and_wait() {
 
     let mutex_name = to_wide(RUNNING_MUTEX_NAME);
     // SAFETY: Waits for the running instance to release the mutex (or terminate cleanly).
-    let mutex = unsafe { OpenMutexW(SYNCHRONIZE, FALSE, mutex_name.as_ptr()) };
+    let mutex = unsafe { OpenMutexW(PROCESS_SYNCHRONIZE, FALSE, mutex_name.as_ptr()) };
     if !mutex.is_null() {
         // SAFETY: Wait up to 15 seconds for clean website withdrawal + exit.
         unsafe {
