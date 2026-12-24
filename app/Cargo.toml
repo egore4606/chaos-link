@@ -1,0 +1,9 @@
+[workspace]
+resolver = "2"
+members = ["core", "src-tauri"]
+default-members = ["core"]
+
+[workspace.package]
+version = "1.0.2"
+edition = "2021"
+repository = "https://github.com/egore4606/chaos-link"

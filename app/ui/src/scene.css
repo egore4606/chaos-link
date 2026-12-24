@@ -1,0 +1,46 @@
+/* What each effect does to the picture */
+.world, .gun, .blade, .white, .ghost, .boom, .grenade, .caps { transform-origin: 480px 345px }
+.caps text { font: 400 34px var(--display); fill: var(--ink) }
+.hud rect { fill: var(--ink); opacity: .82 }
+.hud text { font: 400 25px var(--display); fill: #fff }
+.boom, .white { opacity: 0 }
+.gun { animation: breathe 5s ease-in-out infinite }
+.fx-jump .world { animation: jump 1.100s ease-out }
+.fx-jump .gun { animation: sag 1.100s ease-out }
+.fx-hold_ctrl .world { animation: crouch 2.500s ease-in-out }
+.fx-reload .gun { animation: reload 2.200s ease-in-out }
+.fx-knife .gun { transform: translate(300px, 420px); animation: none }
+.fx-knife .blade { animation: draw .35s ease-out }
+.fx-drop_weapon .gun { animation: drop 2.500s ease-in }
+.fx-mouse_jerk .world { animation: jerk 2.400s cubic-bezier(.2, .9, .3, 1) }
+.fx-mouse_jerk .gun { animation: sag 1s ease-out }
+.fx-block_wasd .caps, .fx-block_lmb .caps { animation: pop .3s ease-out }
+.fx-block_lmb .gun { animation: kick .16s linear 14 }
+.fx-grenade_feet .world { animation: lookdown 2.500s ease-in-out }
+.fx-grenade_feet .gun { transform: translate(300px, 420px); animation: none }
+.fx-grenade_feet .grenade { animation: toss 1.200s ease-in forwards }
+.fx-grenade_feet .boom { animation: boom 1.200s 1.200s ease-out }
+/* One slow fade, never a strobe: this page is open to everybody. */
+.fx-flash .white { animation: white 2.500s ease-in-out }
+.fx-screamer .ghost { animation: ghost 2.500s cubic-bezier(.2, 1.3, .4, 1) }
+@keyframes breathe { 50% { transform: translateY(7px) } }
+@keyframes jump { 35% { transform: translateY(130px) } 80% { transform: translateY(-16px) } }
+@keyframes sag { 35% { transform: translate(14px, 60px) } }
+@keyframes crouch { 14%, 86% { transform: translateY(-95px) scale(1.1) } }
+@keyframes reload { 22%, 72% { transform: translate(-30px, 130px) rotate(-16deg) } 45% { transform: translate(-30px, 150px) rotate(-13deg) } 55% { transform: translate(-30px, 118px) rotate(-17deg) } }
+@keyframes draw { from { transform: translate(120px, 300px) } }
+@keyframes drop { 18% { transform: translate(-60px, 90px) rotate(-30deg) } 32%, 82% { transform: translate(-60px, 620px) rotate(-70deg) } }
+@keyframes jerk { 18%, 62% { transform: translate(330px, 560px) rotate(-7deg) } }
+@keyframes kick { 50% { transform: translate(9px, 11px) } }
+@keyframes pop { from { transform: scale(.6); opacity: 0 } }
+@keyframes lookdown { 14%, 88% { transform: translateY(-200px) } }
+@keyframes toss { from { transform: translate(200px, 260px) rotate(200deg) } 45% { transform: translate(0, -110px) rotate(60deg) } 75%, 98% { transform: none; opacity: 1 } to { opacity: 0 } }
+@keyframes boom { 0% { transform: scale(.2); opacity: 1 } 25%, 60% { transform: scale(1.3); opacity: 1 } to { transform: scale(1.5); opacity: 0 } }
+@keyframes white { 25%, 60% { opacity: .96 } }
+@keyframes ghost { from { transform: translateY(620px) scale(.5) } 25%, 85% { transform: none } to { transform: translateY(640px) } }
+
+@media (prefers-reduced-motion: reduce) {
+  .scene * { animation: none !important }
+  .fx-flash .white { opacity: .9 }
+  .fx-grenade_feet .boom { opacity: 0 }
+}

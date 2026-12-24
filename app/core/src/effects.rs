@@ -1,0 +1,1117 @@
+use rand::seq::SliceRandom;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::Notify;
+use tracing::warn;
+
+use crate::models::{EffectDefinition, EffectId};
+use crate::WATCHDOG_MARGIN_MS;
+
+/// Hardware keyboard keys used by Chaos Link effects, mapped to PC/AT Set 1 scan codes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum KeyCode {
+    Num1 = 0,
+    Num2 = 1,
+    Num3 = 2,
+    Num4 = 3,
+    Num5 = 4,
+    Q = 5,
+    W = 6,
+    E = 7,
+    R = 8,
+    A = 9,
+    S = 10,
+    D = 11,
+    G = 12,
+    LCtrl = 13,
+    LShift = 14,
+    RShift = 15,
+    LAlt = 16,
+    Space = 17,
+}
+
+impl KeyCode {
+    pub const ALL: [KeyCode; 18] = [
+        KeyCode::Num1,
+        KeyCode::Num2,
+        KeyCode::Num3,
+        KeyCode::Num4,
+        KeyCode::Num5,
+        KeyCode::Q,
+        KeyCode::W,
+        KeyCode::E,
+        KeyCode::R,
+        KeyCode::A,
+        KeyCode::S,
+        KeyCode::D,
+        KeyCode::G,
+        KeyCode::LCtrl,
+        KeyCode::LShift,
+        KeyCode::RShift,
+        KeyCode::LAlt,
+        KeyCode::Space,
+    ];
+
+    /// PC/AT Set 1 hardware scan code (layout-independent for DirectInput / Raw Input games).
+    pub fn scan_code(self) -> u16 {
+        match self {
+            KeyCode::Num1 => 0x02,
+            KeyCode::Num2 => 0x03,
+            KeyCode::Num3 => 0x04,
+            KeyCode::Num4 => 0x05,
+            KeyCode::Num5 => 0x06,
+            KeyCode::Q => 0x10,
+            KeyCode::W => 0x11,
+            KeyCode::E => 0x12,
+            KeyCode::R => 0x13,
+            KeyCode::A => 0x1E,
+            KeyCode::S => 0x1F,
+            KeyCode::D => 0x20,
+            KeyCode::G => 0x22,
+            KeyCode::LCtrl => 0x1D,
+            KeyCode::LShift => 0x2A,
+            KeyCode::RShift => 0x36,
+            KeyCode::LAlt => 0x38,
+            KeyCode::Space => 0x39,
+        }
+    }
+
+    pub fn from_scan_code(sc: u16) -> Option<Self> {
+        match sc {
+            0x02 => Some(KeyCode::Num1),
+            0x03 => Some(KeyCode::Num2),
+            0x04 => Some(KeyCode::Num3),
+            0x05 => Some(KeyCode::Num4),
+            0x06 => Some(KeyCode::Num5),
+            0x10 => Some(KeyCode::Q),
+            0x11 => Some(KeyCode::W),
+            0x12 => Some(KeyCode::E),
+            0x13 => Some(KeyCode::R),
+            0x1E => Some(KeyCode::A),
+            0x1F => Some(KeyCode::S),
+            0x20 => Some(KeyCode::D),
+            0x22 => Some(KeyCode::G),
+            0x1D => Some(KeyCode::LCtrl),
+            0x2A => Some(KeyCode::LShift),
+            0x36 => Some(KeyCode::RShift),
+            0x38 => Some(KeyCode::LAlt),
+            0x39 => Some(KeyCode::Space),
+            _ => None,
+        }
+    }
+
+    pub fn bit(self) -> u64 {
+        1u64 << (self as u8)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MouseButton {
+    Left,
+    Right,
+}
+
+/// Handle to an active topmost overlay window. Dropping it closes the overlay.
+pub trait OverlayHandle: Send {
+    fn close(self: Box<Self>);
+}
+
+/// Platform abstraction for keyboard/mouse synthesis, hooks, and overlays.
+/// Implemented natively via Win32 on Windows and faked in unit tests on Linux.
+pub trait InputBackend: Send + Sync {
+    fn key_down(&self, key: KeyCode) -> Result<(), String>;
+    /// Releases a key pressed with `key_down`; does nothing if this app is not holding it.
+    fn key_up(&self, key: KeyCode) -> Result<(), String>;
+    /// Releases a key the player holds. Needed around a key block, where the hook may have
+    /// swallowed the player's own release and the game would think the key is still down.
+    fn release_player_key(&self, key: KeyCode) -> Result<(), String> {
+        self.key_up(key)
+    }
+    fn mouse_move_relative(&self, dx: i32, dy: i32) -> Result<(), String>;
+    fn mouse_down(&self, button: MouseButton) -> Result<(), String>;
+    fn mouse_up(&self, button: MouseButton) -> Result<(), String>;
+    fn apply_blocked_key_mask(&self, mask: u64) -> Result<(), String>;
+    fn set_mouse_move_blocked(&self, blocked: bool) -> Result<(), String>;
+    fn set_lmb_release_blocked(&self, blocked: bool) -> Result<(), String>;
+    fn ensure_cs2_foreground(&self) -> Result<(), String>;
+    fn show_flash_overlay(&self) -> Result<Box<dyn OverlayHandle>, String>;
+    fn show_screamer_overlay(
+        &self,
+        image_path: Option<PathBuf>,
+        sound_path: Option<PathBuf>,
+    ) -> Result<Box<dyn OverlayHandle>, String>;
+    fn release_all(&self);
+}
+
+/// Static definitions of all 11 Chaos Link effects (matching the website catalogue and defaults).
+pub fn all_effect_definitions() -> Vec<EffectDefinition> {
+    vec![
+        EffectDefinition {
+            id: EffectId::Knife,
+            default_label: "Достать нож".to_string(),
+            category: "Быстрые действия".to_string(),
+            icon: "knife".to_string(),
+            default_cooldown_seconds: 30,
+            default_duration_seconds: 0,
+            supports_duration: false,
+            min_duration_seconds: 0,
+            max_duration_seconds: 0,
+        },
+        EffectDefinition {
+            id: EffectId::Reload,
+            default_label: "Перезарядка".to_string(),
+            category: "Быстрые действия".to_string(),
+            icon: "rotate-ccw".to_string(),
+            default_cooldown_seconds: 30,
+            default_duration_seconds: 0,
+            supports_duration: false,
+            min_duration_seconds: 0,
+            max_duration_seconds: 0,
+        },
+        EffectDefinition {
+            id: EffectId::Jump,
+            default_label: "Прыжок".to_string(),
+            category: "Быстрые действия".to_string(),
+            icon: "arrow-up".to_string(),
+            default_cooldown_seconds: 30,
+            default_duration_seconds: 0,
+            supports_duration: false,
+            min_duration_seconds: 0,
+            max_duration_seconds: 0,
+        },
+        EffectDefinition {
+            id: EffectId::DropWeapon,
+            default_label: "Выбросить оружие".to_string(),
+            category: "Быстрые действия".to_string(),
+            icon: "trash-2".to_string(),
+            default_cooldown_seconds: 45,
+            default_duration_seconds: 0,
+            supports_duration: false,
+            min_duration_seconds: 0,
+            max_duration_seconds: 0,
+        },
+        EffectDefinition {
+            id: EffectId::MouseJerk,
+            default_label: "Срыв прицела".to_string(),
+            category: "Управление".to_string(),
+            icon: "crosshair".to_string(),
+            default_cooldown_seconds: 45,
+            default_duration_seconds: 0,
+            supports_duration: false,
+            min_duration_seconds: 0,
+            max_duration_seconds: 0,
+        },
+        EffectDefinition {
+            id: EffectId::HoldCtrl,
+            default_label: "Присесть".to_string(),
+            category: "Управление".to_string(),
+            icon: "square-chevron-down".to_string(),
+            default_cooldown_seconds: 60,
+            default_duration_seconds: 10,
+            supports_duration: true,
+            min_duration_seconds: 1,
+            max_duration_seconds: 60,
+        },
+        EffectDefinition {
+            id: EffectId::BlockWasd,
+            default_label: "Заблокировать WASD".to_string(),
+            category: "Управление".to_string(),
+            icon: "keyboard".to_string(),
+            default_cooldown_seconds: 75,
+            default_duration_seconds: 10,
+            supports_duration: true,
+            min_duration_seconds: 1,
+            max_duration_seconds: 60,
+        },
+        EffectDefinition {
+            id: EffectId::BlockLmb,
+            default_label: "Зажать ЛКМ".to_string(),
+            category: "Управление".to_string(),
+            icon: "mouse-pointer-2".to_string(),
+            default_cooldown_seconds: 75,
+            default_duration_seconds: 10,
+            supports_duration: true,
+            min_duration_seconds: 1,
+            max_duration_seconds: 60,
+        },
+        EffectDefinition {
+            id: EffectId::GrenadeFeet,
+            default_label: "Граната под себя".to_string(),
+            category: "Управление".to_string(),
+            icon: "bomb".to_string(),
+            default_cooldown_seconds: 90,
+            default_duration_seconds: 6,
+            supports_duration: false,
+            min_duration_seconds: 6,
+            max_duration_seconds: 6,
+        },
+        EffectDefinition {
+            id: EffectId::Flash,
+            default_label: "Белая вспышка".to_string(),
+            category: "Экран и звук".to_string(),
+            icon: "sun".to_string(),
+            default_cooldown_seconds: 45,
+            default_duration_seconds: 3,
+            supports_duration: true,
+            min_duration_seconds: 1,
+            max_duration_seconds: 30,
+        },
+        EffectDefinition {
+            id: EffectId::Screamer,
+            default_label: "Скример".to_string(),
+            category: "Экран и звук".to_string(),
+            icon: "volume-2".to_string(),
+            default_cooldown_seconds: 90,
+            default_duration_seconds: 3,
+            supports_duration: true,
+            min_duration_seconds: 1,
+            max_duration_seconds: 30,
+        },
+    ]
+}
+
+pub fn definition_for(id: EffectId) -> EffectDefinition {
+    all_effect_definitions()
+        .into_iter()
+        .find(|def| def.id == id)
+        .unwrap_or(EffectDefinition {
+            id,
+            default_label: id.as_str().to_string(),
+            category: "Быстрые действия".to_string(),
+            icon: "zap".to_string(),
+            default_cooldown_seconds: 30,
+            default_duration_seconds: 0,
+            supports_duration: false,
+            min_duration_seconds: 0,
+            max_duration_seconds: 0,
+        })
+}
+
+/// Exact same deterministic jerk calculation as `ahk/Effects.ahk`.
+pub fn mouse_jerk_delta(seed: i32) -> (i32, i32) {
+    let abs_seed = i64::from(seed).unsigned_abs();
+    let mag_x = ((abs_seed % 1000) as i32) + 1400;
+    let x = if abs_seed.is_multiple_of(2) {
+        -mag_x
+    } else {
+        mag_x
+    };
+    let mag_y = ((abs_seed % 900) as i32) + 1100;
+    let y = if (abs_seed / 7).is_multiple_of(2) {
+        -mag_y
+    } else {
+        mag_y
+    };
+    (x, y)
+}
+
+const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp"];
+const SOUND_EXTENSIONS: &[&str] = &["wav", "mp3", "ogg"];
+
+fn list_media_files(dir: &Path, extensions: &[&str]) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        if extensions
+            .iter()
+            .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+        {
+            files.push(path);
+        }
+    }
+    files.sort();
+    files
+}
+
+/// Counts valid user screamer images and sounds in the configured directories.
+pub fn count_screamer_media(images_dir: &Path, sounds_dir: &Path) -> (usize, usize) {
+    let images = list_media_files(images_dir, IMAGE_EXTENSIONS);
+    let sounds = list_media_files(sounds_dir, SOUND_EXTENSIONS);
+    (images.len(), sounds.len())
+}
+
+/// Picks a random image and sound for the screamer effect.
+/// If a sound shares the same base filename (stem) as the chosen image, it is preferred.
+pub fn choose_screamer_media(
+    images_dir: &Path,
+    sounds_dir: &Path,
+) -> (Option<PathBuf>, Option<PathBuf>) {
+    let mut rng = rand::thread_rng();
+    let images = list_media_files(images_dir, IMAGE_EXTENSIONS);
+    let sounds = list_media_files(sounds_dir, SOUND_EXTENSIONS);
+
+    let chosen_image = images.choose(&mut rng).cloned();
+    let chosen_sound = match &chosen_image {
+        Some(img) => {
+            let stem = img.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            let matching: Vec<&PathBuf> = sounds
+                .iter()
+                .filter(|snd| {
+                    snd.file_stem()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|s| !stem.is_empty() && s.eq_ignore_ascii_case(stem))
+                })
+                .collect();
+            if !matching.is_empty() {
+                matching.choose(&mut rng).map(|p| (*p).clone())
+            } else {
+                sounds.choose(&mut rng).cloned()
+            }
+        }
+        None => sounds.choose(&mut rng).cloned(),
+    };
+    (chosen_image, chosen_sound)
+}
+
+#[derive(Debug, Default)]
+struct ActiveHolds {
+    key_blocks: HashMap<KeyCode, u32>,
+    held_keys: HashMap<KeyCode, u32>,
+    held_mouse: HashMap<MouseButton, u32>,
+    mouse_move_blocks: u32,
+    lmb_release_blocks: u32,
+}
+
+impl ActiveHolds {
+    fn blocked_mask(&self) -> u64 {
+        let mut mask = 0u64;
+        for (&key, &count) in &self.key_blocks {
+            if count > 0 {
+                mask |= key.bit();
+            }
+        }
+        mask
+    }
+}
+
+/// Timing parameters for [`EffectEngine`] (allows fast tests without changing production timing).
+#[derive(Debug, Clone, Copy)]
+pub struct EffectTimings {
+    pub tap_hold_ms: u64,
+    pub knife_hold_ms: u64,
+    pub min_timed_ms: u64,
+    pub grenade_equip_ms: u64,
+    pub grenade_look_step_ms: u64,
+    pub grenade_after_look_ms: u64,
+    pub grenade_crouch_ms: u64,
+    pub grenade_throw_hold_ms: u64,
+    pub grenade_after_throw_ms: u64,
+    /// How long the player still cannot walk after the grenade has left the hand.
+    pub grenade_freeze_ms: u64,
+    pub watchdog_margin_ms: u64,
+}
+
+impl Default for EffectTimings {
+    fn default() -> Self {
+        Self {
+            tap_hold_ms: 50,
+            knife_hold_ms: 100,
+            min_timed_ms: 1_000,
+            grenade_equip_ms: 1_800,
+            grenade_look_step_ms: 35,
+            grenade_after_look_ms: 150,
+            grenade_crouch_ms: 2_000,
+            grenade_throw_hold_ms: 140,
+            grenade_after_throw_ms: 150,
+            grenade_freeze_ms: 2_000,
+            watchdog_margin_ms: WATCHDOG_MARGIN_MS,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EffectExecutionOutcome {
+    pub status: &'static str,
+    pub detail: String,
+}
+
+/// Coordinates native effect execution, refcounted key/mouse holds and blocks,
+/// instant cancellation (emergency stop / pause / room stop / session lock),
+/// and per-effect watchdog limits.
+pub struct EffectEngine {
+    backend: Arc<dyn InputBackend>,
+    holds: Arc<Mutex<ActiveHolds>>,
+    cancel_epoch: Arc<AtomicU64>,
+    cancel_notify: Arc<Notify>,
+    timings: EffectTimings,
+}
+
+impl EffectEngine {
+    pub fn new(backend: Arc<dyn InputBackend>) -> Self {
+        Self::with_timings(backend, EffectTimings::default())
+    }
+
+    pub fn with_timings(backend: Arc<dyn InputBackend>, timings: EffectTimings) -> Self {
+        Self {
+            backend,
+            holds: Arc::new(Mutex::new(ActiveHolds::default())),
+            cancel_epoch: Arc::new(AtomicU64::new(0)),
+            cancel_notify: Arc::new(Notify::new()),
+            timings,
+        }
+    }
+
+    pub fn current_epoch(&self) -> u64 {
+        self.cancel_epoch.load(Ordering::SeqCst)
+    }
+
+    /// Cancels all active effects immediately and releases every held key, mouse button, and block.
+    pub fn cancel_all(&self) {
+        self.cancel_epoch.fetch_add(1, Ordering::SeqCst);
+        self.cancel_notify.notify_waiters();
+        {
+            let mut holds = match self.holds.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            holds.key_blocks.clear();
+            holds.held_keys.clear();
+            holds.held_mouse.clear();
+            holds.mouse_move_blocks = 0;
+            holds.lmb_release_blocks = 0;
+        }
+        self.backend.release_all();
+    }
+
+    /// Executes a single effect with full RAII cleanup and watchdog enforcement.
+    pub async fn execute(
+        &self,
+        effect_id: EffectId,
+        duration_ms: u64,
+        seed: i32,
+        screamer_images_dir: &Path,
+        screamer_sounds_dir: &Path,
+        epoch_at_start: u64,
+    ) -> EffectExecutionOutcome {
+        if self.cancel_epoch.load(Ordering::SeqCst) != epoch_at_start {
+            return EffectExecutionOutcome {
+                status: "failed",
+                detail: "Отменено".to_string(),
+            };
+        }
+
+        let local_cancel = Arc::new(AtomicBool::new(false));
+        let local_notify = Arc::new(Notify::new());
+
+        let watchdog_limit = self.watchdog_duration_for(effect_id, duration_ms);
+        let watchdog_handle = if let Some(limit) = watchdog_limit {
+            let cancel_flag = Arc::clone(&local_cancel);
+            let notify = Arc::clone(&local_notify);
+            let backend = Arc::clone(&self.backend);
+            Some(AbortOnDrop(tokio::spawn(async move {
+                tokio::time::sleep(limit).await;
+                if !cancel_flag.swap(true, Ordering::SeqCst) {
+                    warn!("Effect watchdog triggered for {effect_id:?} after {limit:?}");
+                    notify.notify_waiters();
+                    backend.release_all();
+                }
+            })))
+        } else {
+            None
+        };
+
+        let result = self
+            .run_effect_inner(
+                effect_id,
+                duration_ms,
+                seed,
+                screamer_images_dir,
+                screamer_sounds_dir,
+                epoch_at_start,
+                &local_cancel,
+                &local_notify,
+            )
+            .await;
+
+        drop(watchdog_handle);
+
+        match result {
+            Ok(()) => EffectExecutionOutcome {
+                status: "executed",
+                detail: format!("Выполнено: {}", effect_id.as_str()),
+            },
+            Err(err) => EffectExecutionOutcome {
+                status: "failed",
+                detail: err,
+            },
+        }
+    }
+
+    fn watchdog_duration_for(&self, effect_id: EffectId, duration_ms: u64) -> Option<Duration> {
+        let margin = self.timings.watchdog_margin_ms;
+        match effect_id {
+            EffectId::HoldCtrl
+            | EffectId::BlockWasd
+            | EffectId::BlockLmb
+            | EffectId::Flash
+            | EffectId::Screamer => {
+                let effective = duration_ms.max(self.timings.min_timed_ms);
+                Some(Duration::from_millis(effective.saturating_add(margin)))
+            }
+            EffectId::GrenadeFeet => {
+                let total = self.timings.tap_hold_ms
+                    + self.timings.grenade_equip_ms
+                    + self.timings.grenade_look_step_ms * 4
+                    + self.timings.grenade_after_look_ms
+                    + self.timings.grenade_crouch_ms
+                    + self.timings.grenade_throw_hold_ms
+                    + self.timings.grenade_freeze_ms;
+                Some(Duration::from_millis(total.saturating_add(margin)))
+            }
+            _ => None,
+        }
+    }
+
+    async fn sleep_interruptible(
+        &self,
+        ms: u64,
+        epoch_at_start: u64,
+        local_cancel: &AtomicBool,
+        local_notify: &Notify,
+    ) -> Result<(), String> {
+        if ms == 0 {
+            return if self.is_cancelled(epoch_at_start, local_cancel) {
+                Err("Отменено".to_string())
+            } else {
+                Ok(())
+            };
+        }
+        let global_fut = self.cancel_notify.notified();
+        let local_fut = local_notify.notified();
+        tokio::pin!(global_fut);
+        tokio::pin!(local_fut);
+        global_fut.as_mut().enable();
+        local_fut.as_mut().enable();
+
+        if self.is_cancelled(epoch_at_start, local_cancel) {
+            return Err("Отменено".to_string());
+        }
+
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_millis(ms)) => Ok(()),
+            _ = global_fut => Err("Отменено".to_string()),
+            _ = local_fut => Err("Превышено время эффекта".to_string()),
+        }
+    }
+
+    fn is_cancelled(&self, epoch_at_start: u64, local_cancel: &AtomicBool) -> bool {
+        self.cancel_epoch.load(Ordering::SeqCst) != epoch_at_start
+            || local_cancel.load(Ordering::SeqCst)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_effect_inner(
+        &self,
+        effect_id: EffectId,
+        duration_ms: u64,
+        seed: i32,
+        screamer_images_dir: &Path,
+        screamer_sounds_dir: &Path,
+        epoch_at_start: u64,
+        local_cancel: &AtomicBool,
+        local_notify: &Notify,
+    ) -> Result<(), String> {
+        match effect_id {
+            EffectId::Knife => {
+                self.backend.ensure_cs2_foreground()?;
+                let _hold = self.acquire_key_hold(KeyCode::Num3)?;
+                self.sleep_interruptible(
+                    self.timings.knife_hold_ms,
+                    epoch_at_start,
+                    local_cancel,
+                    local_notify,
+                )
+                .await?;
+                Ok(())
+            }
+            EffectId::Reload => {
+                let _hold = self.acquire_key_hold(KeyCode::R)?;
+                self.sleep_interruptible(
+                    self.timings.tap_hold_ms,
+                    epoch_at_start,
+                    local_cancel,
+                    local_notify,
+                )
+                .await?;
+                Ok(())
+            }
+            EffectId::Jump => {
+                let _hold = self.acquire_key_hold(KeyCode::Space)?;
+                self.sleep_interruptible(
+                    self.timings.tap_hold_ms,
+                    epoch_at_start,
+                    local_cancel,
+                    local_notify,
+                )
+                .await?;
+                Ok(())
+            }
+            EffectId::DropWeapon => {
+                let _hold = self.acquire_key_hold(KeyCode::G)?;
+                self.sleep_interruptible(
+                    self.timings.tap_hold_ms,
+                    epoch_at_start,
+                    local_cancel,
+                    local_notify,
+                )
+                .await?;
+                Ok(())
+            }
+            EffectId::MouseJerk => {
+                let (dx, dy) = mouse_jerk_delta(seed);
+                self.backend.mouse_move_relative(dx, dy)
+            }
+            EffectId::HoldCtrl => {
+                let effective = duration_ms.max(self.timings.min_timed_ms);
+                let _hold = self.acquire_key_hold(KeyCode::LCtrl)?;
+                self.sleep_interruptible(effective, epoch_at_start, local_cancel, local_notify)
+                    .await
+            }
+            EffectId::BlockWasd => {
+                let effective = duration_ms.max(self.timings.min_timed_ms);
+                let _block =
+                    self.acquire_key_block(&[KeyCode::W, KeyCode::A, KeyCode::S, KeyCode::D])?;
+                self.sleep_interruptible(effective, epoch_at_start, local_cancel, local_notify)
+                    .await
+            }
+            EffectId::BlockLmb => {
+                let effective = duration_ms.max(self.timings.min_timed_ms);
+                let _lmb_block = self.acquire_lmb_release_block()?;
+                let _mouse_hold = self.acquire_mouse_hold(MouseButton::Left)?;
+                self.sleep_interruptible(effective, epoch_at_start, local_cancel, local_notify)
+                    .await
+            }
+            EffectId::GrenadeFeet => {
+                // 1. Stop the player before anything else; they may walk again only after the
+                // explosion. Weapon keys are blocked too, or the grenade could be put away.
+                let _movement_block = self.acquire_key_block(&[
+                    KeyCode::W,
+                    KeyCode::A,
+                    KeyCode::S,
+                    KeyCode::D,
+                    KeyCode::Space,
+                    KeyCode::LShift,
+                    KeyCode::RShift,
+                ])?;
+                let weapon_block = self.acquire_key_block(&[
+                    KeyCode::Q,
+                    KeyCode::E,
+                    KeyCode::R,
+                    KeyCode::G,
+                    KeyCode::Num1,
+                    KeyCode::Num2,
+                    KeyCode::Num3,
+                    KeyCode::Num4,
+                    KeyCode::Num5,
+                ])?;
+
+                // 2. Equip grenade ('4') and wait for the CS2 equip animation.
+                {
+                    let _tap = self.acquire_key_hold(KeyCode::Num4)?;
+                    self.sleep_interruptible(
+                        self.timings.tap_hold_ms,
+                        epoch_at_start,
+                        local_cancel,
+                        local_notify,
+                    )
+                    .await?;
+                }
+                self.sleep_interruptible(
+                    self.timings.grenade_equip_ms,
+                    epoch_at_start,
+                    local_cancel,
+                    local_notify,
+                )
+                .await?;
+
+                // 3. Take the mouse as well and look straight down.
+                let mouse_block = self.acquire_mouse_move_block()?;
+
+                for _ in 0..4 {
+                    self.backend.mouse_move_relative(0, 2200)?;
+                    self.sleep_interruptible(
+                        self.timings.grenade_look_step_ms,
+                        epoch_at_start,
+                        local_cancel,
+                        local_notify,
+                    )
+                    .await?;
+                }
+                self.sleep_interruptible(
+                    self.timings.grenade_after_look_ms,
+                    epoch_at_start,
+                    local_cancel,
+                    local_notify,
+                )
+                .await?;
+
+                // 4. Crouch for two seconds, then underhand-throw with RMB.
+                let ctrl_hold = self.acquire_key_hold(KeyCode::LCtrl)?;
+                self.sleep_interruptible(
+                    self.timings.grenade_crouch_ms,
+                    epoch_at_start,
+                    local_cancel,
+                    local_notify,
+                )
+                .await?;
+
+                {
+                    let _rmb_hold = self.acquire_mouse_hold(MouseButton::Right)?;
+                    self.sleep_interruptible(
+                        self.timings.grenade_throw_hold_ms,
+                        epoch_at_start,
+                        local_cancel,
+                        local_notify,
+                    )
+                    .await?;
+                }
+
+                self.sleep_interruptible(
+                    self.timings.grenade_after_throw_ms,
+                    epoch_at_start,
+                    local_cancel,
+                    local_notify,
+                )
+                .await?;
+
+                // 5. The player may look around and take a weapon, but still cannot walk away.
+                drop(ctrl_hold);
+                drop(mouse_block);
+                drop(weapon_block);
+                self.sleep_interruptible(
+                    self.timings
+                        .grenade_freeze_ms
+                        .saturating_sub(self.timings.grenade_after_throw_ms),
+                    epoch_at_start,
+                    local_cancel,
+                    local_notify,
+                )
+                .await
+            }
+            EffectId::Flash => {
+                let effective = duration_ms.max(self.timings.min_timed_ms);
+                let overlay = self.backend.show_flash_overlay()?;
+                let _guard = OverlayGuard(Some(overlay));
+                self.sleep_interruptible(effective, epoch_at_start, local_cancel, local_notify)
+                    .await
+            }
+            EffectId::Screamer => {
+                let effective = duration_ms.max(self.timings.min_timed_ms);
+                let (image, sound) =
+                    choose_screamer_media(screamer_images_dir, screamer_sounds_dir);
+                let overlay = self.backend.show_screamer_overlay(image, sound)?;
+                let _guard = OverlayGuard(Some(overlay));
+                self.sleep_interruptible(effective, epoch_at_start, local_cancel, local_notify)
+                    .await
+            }
+        }
+    }
+
+    fn acquire_key_hold(&self, key: KeyCode) -> Result<KeyHoldGuard, String> {
+        {
+            let mut holds = match self.holds.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            *holds.held_keys.entry(key).or_insert(0) += 1;
+        }
+        if let Err(err) = self.backend.key_down(key) {
+            let mut holds = match self.holds.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            if let Some(c) = holds.held_keys.get_mut(&key) {
+                *c = c.saturating_sub(1);
+            }
+            return Err(err);
+        }
+        Ok(KeyHoldGuard {
+            key,
+            holds: Arc::clone(&self.holds),
+            backend: Arc::clone(&self.backend),
+        })
+    }
+
+    fn acquire_mouse_hold(&self, button: MouseButton) -> Result<MouseHoldGuard, String> {
+        {
+            let mut holds = match self.holds.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            *holds.held_mouse.entry(button).or_insert(0) += 1;
+        }
+        if let Err(err) = self.backend.mouse_down(button) {
+            let mut holds = match self.holds.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            if let Some(c) = holds.held_mouse.get_mut(&button) {
+                *c = c.saturating_sub(1);
+            }
+            return Err(err);
+        }
+        Ok(MouseHoldGuard {
+            button,
+            holds: Arc::clone(&self.holds),
+            backend: Arc::clone(&self.backend),
+        })
+    }
+
+    fn acquire_key_block(&self, keys: &[KeyCode]) -> Result<KeyBlockGuard, String> {
+        let mask = {
+            let mut holds = match self.holds.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            for &key in keys {
+                *holds.key_blocks.entry(key).or_insert(0) += 1;
+            }
+            holds.blocked_mask()
+        };
+        if let Err(err) = self.backend.apply_blocked_key_mask(mask) {
+            let prev_mask = {
+                let mut holds = match self.holds.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                for &key in keys {
+                    if let Some(c) = holds.key_blocks.get_mut(&key) {
+                        *c = c.saturating_sub(1);
+                    }
+                }
+                holds.blocked_mask()
+            };
+            let _ = self.backend.apply_blocked_key_mask(prev_mask);
+            return Err(err);
+        }
+        for &key in keys {
+            let _ = self.backend.release_player_key(key);
+        }
+        Ok(KeyBlockGuard {
+            keys: keys.to_vec(),
+            holds: Arc::clone(&self.holds),
+            backend: Arc::clone(&self.backend),
+        })
+    }
+
+    fn acquire_mouse_move_block(&self) -> Result<MouseMoveBlockGuard, String> {
+        {
+            let mut holds = match self.holds.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            holds.mouse_move_blocks += 1;
+        }
+        if let Err(err) = self.backend.set_mouse_move_blocked(true) {
+            let still = {
+                let mut holds = match self.holds.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                holds.mouse_move_blocks = holds.mouse_move_blocks.saturating_sub(1);
+                holds.mouse_move_blocks > 0
+            };
+            let _ = self.backend.set_mouse_move_blocked(still);
+            return Err(err);
+        }
+        Ok(MouseMoveBlockGuard {
+            holds: Arc::clone(&self.holds),
+            backend: Arc::clone(&self.backend),
+        })
+    }
+
+    fn acquire_lmb_release_block(&self) -> Result<LmbReleaseBlockGuard, String> {
+        {
+            let mut holds = match self.holds.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            holds.lmb_release_blocks += 1;
+        }
+        if let Err(err) = self.backend.set_lmb_release_blocked(true) {
+            let still = {
+                let mut holds = match self.holds.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                holds.lmb_release_blocks = holds.lmb_release_blocks.saturating_sub(1);
+                holds.lmb_release_blocks > 0
+            };
+            let _ = self.backend.set_lmb_release_blocked(still);
+            return Err(err);
+        }
+        Ok(LmbReleaseBlockGuard {
+            holds: Arc::clone(&self.holds),
+            backend: Arc::clone(&self.backend),
+        })
+    }
+}
+
+impl Drop for EffectEngine {
+    fn drop(&mut self) {
+        self.cancel_all();
+    }
+}
+
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+struct KeyHoldGuard {
+    key: KeyCode,
+    holds: Arc<Mutex<ActiveHolds>>,
+    backend: Arc<dyn InputBackend>,
+}
+
+impl Drop for KeyHoldGuard {
+    fn drop(&mut self) {
+        let should_release = {
+            let mut holds = match self.holds.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            match holds.held_keys.get_mut(&self.key) {
+                Some(count) if *count > 1 => {
+                    *count -= 1;
+                    false
+                }
+                _ => {
+                    holds.held_keys.remove(&self.key);
+                    true
+                }
+            }
+        };
+        if should_release {
+            let _ = self.backend.key_up(self.key);
+        }
+    }
+}
+
+struct MouseHoldGuard {
+    button: MouseButton,
+    holds: Arc<Mutex<ActiveHolds>>,
+    backend: Arc<dyn InputBackend>,
+}
+
+impl Drop for MouseHoldGuard {
+    fn drop(&mut self) {
+        let should_release = {
+            let mut holds = match self.holds.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            match holds.held_mouse.get_mut(&self.button) {
+                Some(count) if *count > 1 => {
+                    *count -= 1;
+                    false
+                }
+                _ => {
+                    holds.held_mouse.remove(&self.button);
+                    true
+                }
+            }
+        };
+        if should_release {
+            let _ = self.backend.mouse_up(self.button);
+        }
+    }
+}
+
+struct KeyBlockGuard {
+    keys: Vec<KeyCode>,
+    holds: Arc<Mutex<ActiveHolds>>,
+    backend: Arc<dyn InputBackend>,
+}
+
+impl Drop for KeyBlockGuard {
+    fn drop(&mut self) {
+        let mask = {
+            let mut holds = match self.holds.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            for &key in &self.keys {
+                if let Some(count) = holds.key_blocks.get_mut(&key) {
+                    *count = count.saturating_sub(1);
+                    if *count == 0 {
+                        holds.key_blocks.remove(&key);
+                    }
+                }
+            }
+            holds.blocked_mask()
+        };
+        let _ = self.backend.apply_blocked_key_mask(mask);
+        for &key in &self.keys {
+            let _ = self.backend.release_player_key(key);
+        }
+    }
+}
+
+struct MouseMoveBlockGuard {
+    holds: Arc<Mutex<ActiveHolds>>,
+    backend: Arc<dyn InputBackend>,
+}
+
+impl Drop for MouseMoveBlockGuard {
+    fn drop(&mut self) {
+        let still_blocked = {
+            let mut holds = match self.holds.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            holds.mouse_move_blocks = holds.mouse_move_blocks.saturating_sub(1);
+            holds.mouse_move_blocks > 0
+        };
+        if !still_blocked {
+            let _ = self.backend.set_mouse_move_blocked(false);
+        }
+    }
+}
+
+struct LmbReleaseBlockGuard {
+    holds: Arc<Mutex<ActiveHolds>>,
+    backend: Arc<dyn InputBackend>,
+}
+
+impl Drop for LmbReleaseBlockGuard {
+    fn drop(&mut self) {
+        let still_blocked = {
+            let mut holds = match self.holds.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            holds.lmb_release_blocks = holds.lmb_release_blocks.saturating_sub(1);
+            holds.lmb_release_blocks > 0
+        };
+        if !still_blocked {
+            let _ = self.backend.set_lmb_release_blocked(false);
+        }
+    }
+}
+
+struct OverlayGuard(Option<Box<dyn OverlayHandle>>);
+
+impl Drop for OverlayGuard {
+    fn drop(&mut self) {
+        if let Some(handle) = self.0.take() {
+            handle.close();
+        }
+    }
+}

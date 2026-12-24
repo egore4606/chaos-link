@@ -1,0 +1,156 @@
+name: Windows App
+
+on:
+  workflow_call:
+  push:
+    branches: [main, feat/shared-website, feat/windows-app]
+  pull_request:
+    branches: [main, feat/shared-website]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux (core, protocol, UI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/ui/package-lock.json
+
+      - name: Check Rust formatting
+        working-directory: app
+        run: cargo fmt --all -- --check
+
+      - name: Lint core crate with clippy
+        working-directory: app
+        run: cargo clippy -p chaos-link-core --all-targets -- -D warnings
+
+      - name: Run core unit and integration tests
+        working-directory: app
+        run: cargo test -p chaos-link-core
+
+      - name: Run Node protocol tests against Rust room server
+        run: |
+          cargo build --manifest-path app/Cargo.toml -p chaos-link-core --bin room_server
+          node app/scripts/protocol-test.mjs app/target/debug/room_server
+
+      - name: Install UI dependencies
+        working-directory: app/ui
+        run: npm ci
+
+      - name: Type-check and build UI
+        working-directory: app/ui
+        run: |
+          npm run typecheck
+          npm run build
+
+      - name: Click through the UI in Chromium
+        working-directory: app/ui
+        run: |
+          npx playwright install --with-deps --only-shell chromium
+          npm test
+
+  windows:
+    name: Windows (build, test, NSIS installer E2E)
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/ui/package-lock.json
+
+      - name: Download and verify pinned cloudflared.exe
+        shell: pwsh
+        run: ./app/scripts/prepare-cloudflared.ps1
+
+      - name: Install UI dependencies and build frontend
+        working-directory: app/ui
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+
+      - name: Check Rust formatting
+        working-directory: app
+        run: cargo fmt --all -- --check
+
+      - name: Lint workspace with clippy
+        working-directory: app
+        env:
+          CHAOS_LINK_VERIFY_CLOUDFLARED: '1'
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run workspace tests
+        working-directory: app
+        env:
+          CHAOS_LINK_VERIFY_CLOUDFLARED: '1'
+        run: cargo test --workspace
+
+      - name: Build Tauri NSIS installer
+        working-directory: app
+        env:
+          CHAOS_LINK_VERIFY_CLOUDFLARED: '1'
+        run: npm --prefix ui exec -- tauri build --bundles nsis
+
+      - name: Stage Setup.exe and SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $nsisDir = 'app/target/release/bundle/nsis'
+          $setup = Get-ChildItem -Path $nsisDir -Filter '*-setup.exe' | Select-Object -First 1
+          if (-not $setup) { throw "NSIS installer not found in $nsisDir" }
+          New-Item -ItemType Directory -Force -Path 'dist-app' | Out-Null
+          $dest = 'dist-app/ChaosLink-Setup.exe'
+          Copy-Item -LiteralPath $setup.FullName -Destination $dest -Force
+          $hash = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText('dist-app/SHA256SUMS.txt', "$hash  ChaosLink-Setup.exe`n", [Text.UTF8Encoding]::new($false))
+          Write-Host "Built $dest (SHA-256: $hash)"
+
+      - name: Run silent install, E2E room/guest/effect, upgrade, and clean uninstall checks
+        shell: pwsh
+        run: ./app/scripts/e2e-windows.ps1 -InstallerPath (Resolve-Path 'dist-app/ChaosLink-Setup.exe')
+
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ChaosLink-App-Windows
+          if-no-files-found: error
+          path: |
+            dist-app/ChaosLink-Setup.exe
+            dist-app/SHA256SUMS.txt
+
+  # The name that branch protection on main waits for.
+  build:
+    if: always()
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check that both jobs passed
+        run: test "${{ needs.linux.result }}/${{ needs.windows.result }}" = success/success

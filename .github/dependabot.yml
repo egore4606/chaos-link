@@ -1,7 +1,7 @@
 version: 2
 updates:
   - package-ecosystem: npm
-    directory: /apps/web
+    directory: /app/ui
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
@@ -9,8 +9,8 @@ updates:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
 
-  - package-ecosystem: nuget
-    directory: /
+  - package-ecosystem: cargo
+    directory: /app
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
