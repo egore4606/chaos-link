@@ -244,10 +244,10 @@ pub fn all_effect_definitions() -> Vec<EffectDefinition> {
             category: "Управление".to_string(),
             icon: "bomb".to_string(),
             default_cooldown_seconds: 90,
-            default_duration_seconds: 2,
+            default_duration_seconds: 6,
             supports_duration: false,
-            min_duration_seconds: 2,
-            max_duration_seconds: 2,
+            min_duration_seconds: 6,
+            max_duration_seconds: 6,
         },
         EffectDefinition {
             id: EffectId::Flash,
@@ -409,6 +409,8 @@ pub struct EffectTimings {
     pub grenade_crouch_ms: u64,
     pub grenade_throw_hold_ms: u64,
     pub grenade_after_throw_ms: u64,
+    /// How long the player still cannot walk after the grenade has left the hand.
+    pub grenade_freeze_ms: u64,
     pub watchdog_margin_ms: u64,
 }
 
@@ -424,6 +426,7 @@ impl Default for EffectTimings {
             grenade_crouch_ms: 2_000,
             grenade_throw_hold_ms: 140,
             grenade_after_throw_ms: 150,
+            grenade_freeze_ms: 2_000,
             watchdog_margin_ms: WATCHDOG_MARGIN_MS,
         }
     }
@@ -565,7 +568,7 @@ impl EffectEngine {
                     + self.timings.grenade_after_look_ms
                     + self.timings.grenade_crouch_ms
                     + self.timings.grenade_throw_hold_ms
-                    + self.timings.grenade_after_throw_ms;
+                    + self.timings.grenade_freeze_ms;
                 Some(Duration::from_millis(total.saturating_add(margin)))
             }
             _ => None,
@@ -692,7 +695,30 @@ impl EffectEngine {
                     .await
             }
             EffectId::GrenadeFeet => {
-                // 1. Equip grenade ('4') and wait for CS2 equip animation.
+                // 1. Stop the player before anything else; they may walk again only after the
+                // explosion. Weapon keys are blocked too, or the grenade could be put away.
+                let _movement_block = self.acquire_key_block(&[
+                    KeyCode::W,
+                    KeyCode::A,
+                    KeyCode::S,
+                    KeyCode::D,
+                    KeyCode::Space,
+                    KeyCode::LShift,
+                    KeyCode::RShift,
+                ])?;
+                let weapon_block = self.acquire_key_block(&[
+                    KeyCode::Q,
+                    KeyCode::E,
+                    KeyCode::R,
+                    KeyCode::G,
+                    KeyCode::Num1,
+                    KeyCode::Num2,
+                    KeyCode::Num3,
+                    KeyCode::Num4,
+                    KeyCode::Num5,
+                ])?;
+
+                // 2. Equip grenade ('4') and wait for the CS2 equip animation.
                 {
                     let _tap = self.acquire_key_hold(KeyCode::Num4)?;
                     self.sleep_interruptible(
@@ -711,26 +737,8 @@ impl EffectEngine {
                 )
                 .await?;
 
-                // 2. Block movement/weapon keys and physical mouse movement, then look straight down.
-                let _key_block = self.acquire_key_block(&[
-                    KeyCode::W,
-                    KeyCode::A,
-                    KeyCode::S,
-                    KeyCode::D,
-                    KeyCode::Space,
-                    KeyCode::LShift,
-                    KeyCode::RShift,
-                    KeyCode::Q,
-                    KeyCode::E,
-                    KeyCode::R,
-                    KeyCode::G,
-                    KeyCode::Num1,
-                    KeyCode::Num2,
-                    KeyCode::Num3,
-                    KeyCode::Num4,
-                    KeyCode::Num5,
-                ])?;
-                let _mouse_block = self.acquire_mouse_move_block()?;
+                // 3. Take the mouse as well and look straight down.
+                let mouse_block = self.acquire_mouse_move_block()?;
 
                 for _ in 0..4 {
                     self.backend.mouse_move_relative(0, 2200)?;
@@ -750,8 +758,8 @@ impl EffectEngine {
                 )
                 .await?;
 
-                // 3. Crouch for two seconds, then underhand-throw with RMB.
-                let _ctrl_hold = self.acquire_key_hold(KeyCode::LCtrl)?;
+                // 4. Crouch for two seconds, then underhand-throw with RMB.
+                let ctrl_hold = self.acquire_key_hold(KeyCode::LCtrl)?;
                 self.sleep_interruptible(
                     self.timings.grenade_crouch_ms,
                     epoch_at_start,
@@ -773,6 +781,20 @@ impl EffectEngine {
 
                 self.sleep_interruptible(
                     self.timings.grenade_after_throw_ms,
+                    epoch_at_start,
+                    local_cancel,
+                    local_notify,
+                )
+                .await?;
+
+                // 5. The player may look around and take a weapon, but still cannot walk away.
+                drop(ctrl_hold);
+                drop(mouse_block);
+                drop(weapon_block);
+                self.sleep_interruptible(
+                    self.timings
+                        .grenade_freeze_ms
+                        .saturating_sub(self.timings.grenade_after_throw_ms),
                     epoch_at_start,
                     local_cancel,
                     local_notify,

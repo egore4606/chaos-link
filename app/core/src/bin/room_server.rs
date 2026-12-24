@@ -126,6 +126,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             grenade_crouch_ms: 10,
             grenade_throw_hold_ms: 5,
             grenade_after_throw_ms: 5,
+            grenade_freeze_ms: 5,
             watchdog_margin_ms: 500,
         },
     ));

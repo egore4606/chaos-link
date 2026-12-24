@@ -266,6 +266,7 @@ fn fast_timings() -> EffectTimings {
         grenade_crouch_ms: 20,
         grenade_throw_hold_ms: 10,
         grenade_after_throw_ms: 10,
+        grenade_freeze_ms: 60,
         watchdog_margin_ms: 500,
     }
 }
@@ -829,6 +830,85 @@ async fn all_11_effects_execute_and_release_cleanly() {
         .await;
     assert_eq!(knife_fail.status, "failed");
     assert!(knife_fail.detail.contains("cs2.exe"));
+    assert_eq!(backend.snapshot_clean(), (true, 0, false, false, 0));
+}
+
+#[tokio::test]
+async fn the_grenade_keeps_the_player_in_place_until_after_the_throw() {
+    let backend = Arc::new(FakeInputBackend::new(true));
+    let engine = Arc::new(EffectEngine::with_timings(
+        backend.clone(),
+        EffectTimings {
+            grenade_freeze_ms: 400,
+            ..fast_timings()
+        },
+    ));
+    let walking = [
+        KeyCode::W,
+        KeyCode::A,
+        KeyCode::S,
+        KeyCode::D,
+        KeyCode::Space,
+    ]
+    .iter()
+    .fold(0u64, |mask, key| mask | key.bit());
+    let run = |engine: &Arc<EffectEngine>| {
+        let engine = Arc::clone(engine);
+        tokio::spawn(async move {
+            let dir = TempDir::new().unwrap();
+            let ep = engine.current_epoch();
+            engine
+                .execute(EffectId::GrenadeFeet, 0, 1, dir.path(), dir.path(), ep)
+                .await
+        })
+    };
+    let thrown = FakeAction::MouseUp(MouseButton::Right);
+    let wait_for_throw = || async {
+        while !backend.actions().contains(&thrown) {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        Instant::now()
+    };
+
+    let task = run(&engine);
+    let thrown_at = wait_for_throw().await;
+
+    // After the throw the mouse and the weapon keys come back, walking does not.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let (nothing_held, mask, mouse_blocked, _, _) = backend.snapshot_clean();
+    assert!(nothing_held && !mouse_blocked);
+    assert_eq!(mask & walking, walking);
+    assert_eq!(mask & (KeyCode::Num1.bit() | KeyCode::Q.bit()), 0);
+
+    assert_eq!(task.await.unwrap().status, "executed");
+    assert!(thrown_at.elapsed() >= Duration::from_millis(380));
+    assert_eq!(backend.snapshot_clean(), (true, 0, false, false, 0));
+
+    // Walking was already impossible when the grenade was taken out, and stayed so to the end.
+    let actions = backend.actions();
+    let equip = actions
+        .iter()
+        .position(|a| *a == FakeAction::KeyDown(KeyCode::Num4))
+        .unwrap();
+    let masks = |part: &[FakeAction]| -> Vec<u64> {
+        part.iter()
+            .filter_map(|a| match a {
+                FakeAction::KeyBlockMask(mask) => Some(mask & walking),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(masks(&actions[..equip]).last(), Some(&walking));
+    let after = masks(&actions[equip..]);
+    assert_eq!(after.iter().filter(|mask| **mask != walking).count(), 1);
+    assert_eq!(after.last(), Some(&0));
+
+    // The emergency stop must not wait for the freeze.
+    backend.state.lock().unwrap().actions.clear();
+    let task = run(&engine);
+    wait_for_throw().await;
+    engine.cancel_all();
+    assert_eq!(task.await.unwrap().status, "failed");
     assert_eq!(backend.snapshot_clean(), (true, 0, false, false, 0));
 }
 

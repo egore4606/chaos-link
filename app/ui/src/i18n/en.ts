@@ -160,7 +160,7 @@ export const en: Dictionary = {
       knife: 'Your weapon becomes a knife. Needs CS2 to be running.',
       drop_weapon: 'It lands at your feet. Pick it up.',
       block_lmb: 'The left mouse button is held and will not let go.',
-      grenade_feet: 'Takes a grenade, looks down and throws it.',
+      grenade_feet: 'Takes a grenade, looks down and throws it. You cannot run away.',
       mouse_jerk: 'The mouse yanks your view to the side.',
       flash: 'The whole screen turns white.',
       screamer: 'A random picture and sound from your folders.',
