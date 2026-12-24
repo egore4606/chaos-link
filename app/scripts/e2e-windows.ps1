@@ -188,16 +188,26 @@ console.log('Confirmed room withdrawn from website (HTTP 404)');
     Start-Process -FilePath $exePath -WorkingDirectory $installDir | Out-Null
     $online2 = Wait-ForRoomOnline -TimeoutSeconds 90
     Assert ($online2.roomCode -eq $online.roomCode) 'room code stayed identical across restart'
+    Assert ($online2.tunnelUrl -ne $online.tunnelUrl) 'second start uses a fresh tunnel URL'
 
-    # Run NSIS uninstaller silently; `_?=` prevents self-copy so Wait-Process waits for real completion,
-    # except `_?=` leaves uninstall.exe itself until deleted, so run normal `/S` and wait for directory removal.
-    Start-Process -FilePath $uninstallerPath -ArgumentList '/S' | Out-Null
+    # Run NSIS uninstaller silently; NSIS copies uninstall.exe to %TEMP%\Un*.exe and spawns it
+    # with `_?=<installDir>`, so wait until both the initial launcher and its `_?=` child finish.
+    $uLauncher = Start-Process -FilePath $uninstallerPath -ArgumentList '/S' -PassThru
+    $uLauncher.WaitForExit(30000) | Out-Null
 
-    $uninstallDeadline = (Get-Date).AddSeconds(45)
+    $uninstallDeadline = (Get-Date).AddSeconds(60)
+    $seenChild = $false
     while ((Get-Date) -lt $uninstallDeadline) {
-        $dirGone = -not (Test-Path -LiteralPath $installDir)
-        $auRunning = Get-Process -Name 'Au_', 'uninstall' -ErrorAction SilentlyContinue
-        if ($dirGone -and -not $auRunning) { break }
+        $child = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -and $_.CommandLine.Contains("_?=$installDir") }
+        if ($child) {
+            $seenChild = $true
+        } elseif ($seenChild -or -not (Test-Path -LiteralPath $installDir)) {
+            Start-Sleep -Milliseconds 500
+            $childAgain = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+                Where-Object { $_.CommandLine -and $_.CommandLine.Contains("_?=$installDir") }
+            if (-not $childAgain) { break }
+        }
         Start-Sleep -Milliseconds 300
     }
 
