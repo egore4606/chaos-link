@@ -545,6 +545,12 @@ async fn run_room_loop(
             }
         }
 
+        if *stop_rx.borrow() {
+            // Say goodbye while the tunnel still works, otherwise phones only see a lost
+            // connection and keep trying to come back.
+            coordinator.disconnect_all("Room stopped");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
         let _ = child.kill().await;
         if fatal_update_required || *stop_rx.borrow() {
             break;

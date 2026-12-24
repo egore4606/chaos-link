@@ -32,7 +32,7 @@ const DEFAULT_EFFECTS_META: Array<{
   { id: 'mouse_jerk', defaultLabel: 'Срыв прицела', category: 'Управление', icon: 'crosshair', cooldown: 45, duration: 0, supportsDuration: false, minDuration: 0, maxDuration: 0 },
   { id: 'hold_ctrl', defaultLabel: 'Присесть', category: 'Управление', icon: 'square-chevron-down', cooldown: 60, duration: 10, supportsDuration: true, minDuration: 1, maxDuration: 60 },
   { id: 'block_wasd', defaultLabel: 'Заблокировать WASD', category: 'Управление', icon: 'keyboard', cooldown: 75, duration: 10, supportsDuration: true, minDuration: 1, maxDuration: 60 },
-  { id: 'block_lmb', defaultLabel: 'Заблокировать ЛКМ', category: 'Управление', icon: 'mouse-pointer-2', cooldown: 75, duration: 10, supportsDuration: true, minDuration: 1, maxDuration: 60 },
+  { id: 'block_lmb', defaultLabel: 'Зажать ЛКМ', category: 'Управление', icon: 'mouse-pointer-2', cooldown: 75, duration: 10, supportsDuration: true, minDuration: 1, maxDuration: 60 },
   { id: 'grenade_feet', defaultLabel: 'Граната под себя', category: 'Управление', icon: 'bomb', cooldown: 90, duration: 2, supportsDuration: false, minDuration: 2, maxDuration: 2 },
   { id: 'flash', defaultLabel: 'Белая вспышка', category: 'Экран и звук', icon: 'sun', cooldown: 45, duration: 3, supportsDuration: true, minDuration: 1, maxDuration: 30 },
   { id: 'screamer', defaultLabel: 'Скример', category: 'Экран и звук', icon: 'volume-2', cooldown: 90, duration: 3, supportsDuration: true, minDuration: 1, maxDuration: 30 },

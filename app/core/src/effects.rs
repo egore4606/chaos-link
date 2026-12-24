@@ -124,7 +124,13 @@ pub trait OverlayHandle: Send {
 /// Implemented natively via Win32 on Windows and faked in unit tests on Linux.
 pub trait InputBackend: Send + Sync {
     fn key_down(&self, key: KeyCode) -> Result<(), String>;
+    /// Releases a key pressed with `key_down`; does nothing if this app is not holding it.
     fn key_up(&self, key: KeyCode) -> Result<(), String>;
+    /// Releases a key the player holds. Needed around a key block, where the hook may have
+    /// swallowed the player's own release and the game would think the key is still down.
+    fn release_player_key(&self, key: KeyCode) -> Result<(), String> {
+        self.key_up(key)
+    }
     fn mouse_move_relative(&self, dx: i32, dy: i32) -> Result<(), String>;
     fn mouse_down(&self, button: MouseButton) -> Result<(), String>;
     fn mouse_up(&self, button: MouseButton) -> Result<(), String>;
@@ -223,7 +229,7 @@ pub fn all_effect_definitions() -> Vec<EffectDefinition> {
         },
         EffectDefinition {
             id: EffectId::BlockLmb,
-            default_label: "Заблокировать ЛКМ".to_string(),
+            default_label: "Зажать ЛКМ".to_string(),
             category: "Управление".to_string(),
             icon: "mouse-pointer-2".to_string(),
             default_cooldown_seconds: 75,
@@ -870,7 +876,7 @@ impl EffectEngine {
             return Err(err);
         }
         for &key in keys {
-            let _ = self.backend.key_up(key);
+            let _ = self.backend.release_player_key(key);
         }
         Ok(KeyBlockGuard {
             keys: keys.to_vec(),
@@ -1031,7 +1037,7 @@ impl Drop for KeyBlockGuard {
         };
         let _ = self.backend.apply_blocked_key_mask(mask);
         for &key in &self.keys {
-            let _ = self.backend.key_up(key);
+            let _ = self.backend.release_player_key(key);
         }
     }
 }

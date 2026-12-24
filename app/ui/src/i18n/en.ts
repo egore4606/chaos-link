@@ -149,7 +149,7 @@ export const en: Dictionary = {
   effects: {
     names: {
       jump: 'Jump', hold_ctrl: 'Crouch', block_wasd: 'Block WASD', reload: 'Reload', knife: 'Pull out the knife',
-      drop_weapon: 'Drop the weapon', block_lmb: 'Jam left click', grenade_feet: 'Grenade at your feet', mouse_jerk: 'Jerk the aim',
+      drop_weapon: 'Drop the weapon', block_lmb: 'Hold left click', grenade_feet: 'Grenade at your feet', mouse_jerk: 'Jerk the aim',
       flash: 'White flash', screamer: 'Jumpscare',
     },
     about: {

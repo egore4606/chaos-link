@@ -98,7 +98,7 @@ export const ru: Dictionary = {
   effects: {
     names: {
       jump: 'Прыжок', hold_ctrl: 'Присесть', block_wasd: 'Заблокировать WASD', reload: 'Перезарядка', knife: 'Достать нож',
-      drop_weapon: 'Выбросить оружие', block_lmb: 'Заблокировать ЛКМ', grenade_feet: 'Граната под себя', mouse_jerk: 'Срыв прицела',
+      drop_weapon: 'Выбросить оружие', block_lmb: 'Зажать ЛКМ', grenade_feet: 'Граната под себя', mouse_jerk: 'Срыв прицела',
       flash: 'Белая вспышка', screamer: 'Скример',
     },
     about: {

@@ -68,7 +68,7 @@ All commands are invoked via `app/ui/src/api.ts`. Argument keys follow Tauri's c
 | `dismiss_legacy_migration` | — | `AppState` | Hides the legacy migration banner and marks migration skipped/done. |
 | `dismiss_corrupt_notice` | — | `AppState` | Clears `corruptFiles` notices from the current session. |
 | `dismiss_tray_notice` | — | `AppState` | Closes the closing question without an answer; the window stays open and the question comes back next time. |
-| `choose_close_behavior` | `toTray: boolean` | `AppState` | Answer to the closing question. Saves `closeToTray`, then closes the window or quits the app. |
+| `choose_close_behavior` | `toTray: boolean` | `void` | Answer to the closing question. Saves `closeToTray`, then closes the window or quits the app. |
 | `clear_journal` | — | `AppState` | Clears the in-memory event journal (does not touch rotated log files on disk). |
 
 ---

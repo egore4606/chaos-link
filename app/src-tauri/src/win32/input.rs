@@ -1,7 +1,7 @@
 use chaos_link_core::effects::{InputBackend, KeyCode, MouseButton, OverlayHandle};
 use std::mem::size_of;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
     KEYEVENTF_SCANCODE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE,
@@ -29,11 +29,24 @@ static PANIC_RELEASE_BACKEND: OnceLock<Arc<Win32InputBackend>> = OnceLock::new()
 /// Never reads or writes game memory, never injects DLLs, and never touches game files.
 pub struct Win32InputBackend {
     hooks: Arc<HookService>,
+    pressed: Mutex<Pressed>,
+}
+
+/// What this app is holding down right now. Only that may ever be released: an extra
+/// right-button "up" opens a context menu, and an extra W "up" stops a player who is walking.
+#[derive(Default)]
+struct Pressed {
+    keys: u64,
+    left: bool,
+    right: bool,
 }
 
 impl Win32InputBackend {
     pub fn new(hooks: Arc<HookService>) -> Arc<Self> {
-        let backend = Arc::new(Self { hooks });
+        let backend = Arc::new(Self {
+            hooks,
+            pressed: Mutex::default(),
+        });
         let _ = PANIC_RELEASE_BACKEND.set(Arc::clone(&backend));
         backend
     }
@@ -50,6 +63,10 @@ impl Win32InputBackend {
             }
             previous(info);
         }));
+    }
+
+    fn pressed(&self) -> MutexGuard<'_, Pressed> {
+        self.pressed.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn send_single_input(input: INPUT) -> Result<(), String> {
@@ -104,10 +121,25 @@ impl Win32InputBackend {
 impl InputBackend for Win32InputBackend {
     fn key_down(&self, key: KeyCode) -> Result<(), String> {
         refuse_if_foreground_is_elevated()?;
-        Self::send_single_input(Self::make_key_input(key, false))
+        // The lock is kept while sending, so `release_all` cannot slip in between.
+        let mut pressed = self.pressed();
+        Self::send_single_input(Self::make_key_input(key, false))?;
+        pressed.keys |= key.bit();
+        Ok(())
     }
 
     fn key_up(&self, key: KeyCode) -> Result<(), String> {
+        let mut pressed = self.pressed();
+        if pressed.keys & key.bit() == 0 {
+            return Ok(());
+        }
+        pressed.keys &= !key.bit();
+        Self::send_single_input(Self::make_key_input(key, true))
+    }
+
+    fn release_player_key(&self, key: KeyCode) -> Result<(), String> {
+        let mut pressed = self.pressed();
+        pressed.keys &= !key.bit();
         Self::send_single_input(Self::make_key_input(key, true))
     }
 
@@ -117,19 +149,26 @@ impl InputBackend for Win32InputBackend {
     }
 
     fn mouse_down(&self, button: MouseButton) -> Result<(), String> {
-        let flag = match button {
-            MouseButton::Left => MOUSEEVENTF_LEFTDOWN,
-            MouseButton::Right => MOUSEEVENTF_RIGHTDOWN,
-        };
         refuse_if_foreground_is_elevated()?;
-        Self::send_single_input(Self::make_mouse_input(0, 0, flag))
+        let mut pressed = self.pressed();
+        let (flag, held) = match button {
+            MouseButton::Left => (MOUSEEVENTF_LEFTDOWN, &mut pressed.left),
+            MouseButton::Right => (MOUSEEVENTF_RIGHTDOWN, &mut pressed.right),
+        };
+        Self::send_single_input(Self::make_mouse_input(0, 0, flag))?;
+        *held = true;
+        Ok(())
     }
 
     fn mouse_up(&self, button: MouseButton) -> Result<(), String> {
-        let flag = match button {
-            MouseButton::Left => MOUSEEVENTF_LEFTUP,
-            MouseButton::Right => MOUSEEVENTF_RIGHTUP,
+        let mut pressed = self.pressed();
+        let (flag, held) = match button {
+            MouseButton::Left => (MOUSEEVENTF_LEFTUP, &mut pressed.left),
+            MouseButton::Right => (MOUSEEVENTF_RIGHTUP, &mut pressed.right),
         };
+        if !std::mem::take(held) {
+            return Ok(());
+        }
         Self::send_single_input(Self::make_mouse_input(0, 0, flag))
     }
 
@@ -171,12 +210,22 @@ impl InputBackend for Win32InputBackend {
         self.hooks.release_all_hooks();
         close_all_overlays();
 
-        let mut inputs = Vec::with_capacity(KeyCode::ALL.len() + 2);
-        for key in KeyCode::ALL {
-            inputs.push(Self::make_key_input(key, true));
+        let mut guard = self.pressed();
+        let pressed = std::mem::take(&mut *guard);
+        let mut inputs: Vec<INPUT> = KeyCode::ALL
+            .into_iter()
+            .filter(|key| pressed.keys & key.bit() != 0)
+            .map(|key| Self::make_key_input(key, true))
+            .collect();
+        if pressed.left {
+            inputs.push(Self::make_mouse_input(0, 0, MOUSEEVENTF_LEFTUP));
         }
-        inputs.push(Self::make_mouse_input(0, 0, MOUSEEVENTF_LEFTUP));
-        inputs.push(Self::make_mouse_input(0, 0, MOUSEEVENTF_RIGHTUP));
+        if pressed.right {
+            inputs.push(Self::make_mouse_input(0, 0, MOUSEEVENTF_RIGHTUP));
+        }
+        if inputs.is_empty() {
+            return;
+        }
 
         // SAFETY: `inputs` is a contiguous initialized slice of `INPUT` structs.
         unsafe {
