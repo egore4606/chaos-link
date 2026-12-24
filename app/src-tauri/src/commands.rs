@@ -1,5 +1,4 @@
 use chaos_link_core::models::{AppState, EffectConfigPatch, EffectId, SettingsPatch};
-use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::{DialogExt, FilePath};
@@ -151,8 +150,7 @@ pub async fn export_diagnostics(
     let Some(FilePath::Path(path)) = picked else {
         return Ok(None);
     };
-    let output = PathBuf::from(path);
-    let saved = ctrl.export_diagnostics_to(output)?;
+    let saved = ctrl.export_diagnostics_to(path)?;
     Ok(Some(saved))
 }
 

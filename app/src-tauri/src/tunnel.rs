@@ -31,7 +31,6 @@ pub struct RoomLaunchConfig {
     pub local_room: String,
     pub directory_url: String,
     pub directory_secret: String,
-    pub guest_password: String,
     pub cloudflared_path: PathBuf,
     pub paths: StoragePaths,
 }

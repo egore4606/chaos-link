@@ -169,7 +169,7 @@ fn decode_screamer_frames(path: &Path, target_w: u32, target_h: u32) -> Option<V
                 let mut frames = Vec::new();
                 for frame in decoder.into_frames().take(MAX_ANIM_FRAMES).flatten() {
                     let (num, den) = frame.delay().numer_denom_ms();
-                    let delay = if den == 0 { 80 } else { num / den }.clamp(20, 2000);
+                    let delay = num.checked_div(den).unwrap_or(80).clamp(20, 2000);
                     let rgba = frame.into_buffer();
                     let mut converted = rgba_to_cover_bgra(&rgba, target_w, target_h);
                     converted.delay_ms = delay;
@@ -189,7 +189,7 @@ fn decode_screamer_frames(path: &Path, target_w: u32, target_h: u32) -> Option<V
                     let mut frames = Vec::new();
                     for frame in decoder.into_frames().take(MAX_ANIM_FRAMES).flatten() {
                         let (num, den) = frame.delay().numer_denom_ms();
-                        let delay = if den == 0 { 80 } else { num / den }.clamp(20, 2000);
+                        let delay = num.checked_div(den).unwrap_or(80).clamp(20, 2000);
                         let rgba = frame.into_buffer();
                         let mut converted = rgba_to_cover_bgra(&rgba, target_w, target_h);
                         converted.delay_ms = delay;

@@ -367,13 +367,12 @@ impl AppController {
             return Ok(self.snapshot());
         }
 
-        let (local_room, directory_url, directory_secret, guest_password) = {
+        let (local_room, directory_url, directory_secret) = {
             let d = self.lock_data();
             (
                 d.settings.local_room.clone(),
                 d.settings.directory_url.clone(),
                 d.secrets.directory_secret.clone(),
-                d.secrets.guest_password.clone(),
             )
         };
 
@@ -382,7 +381,6 @@ impl AppController {
             local_room,
             directory_url,
             directory_secret,
-            guest_password,
             cloudflared_path,
             paths: self.paths.clone(),
         };
