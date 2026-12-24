@@ -157,6 +157,82 @@ pub struct EffectConfig {
     pub duration_seconds: u32,
 }
 
+/// The steps of `grenade_feet`, one after another, in milliseconds. The host tunes them, because
+/// animations differ between grenades and updates of the game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GrenadeTimings {
+    /// How long the key 4 is held.
+    pub key_ms: u32,
+    /// From the key to looking down, while the grenade is drawn.
+    pub draw_ms: u32,
+    /// How long turning the view down takes.
+    pub look_ms: u32,
+    /// From looking down to crouching.
+    pub crouch_ms: u32,
+    /// From crouching to pressing the right mouse button.
+    pub aim_ms: u32,
+    /// How long the right mouse button is held.
+    pub throw_ms: u32,
+    /// From the throw to standing up.
+    pub stand_ms: u32,
+    /// From standing up until the player may do something again.
+    pub release_ms: u32,
+}
+
+impl Default for GrenadeTimings {
+    fn default() -> Self {
+        Self {
+            key_ms: 50,
+            draw_ms: 1_800,
+            look_ms: 140,
+            crouch_ms: 150,
+            aim_ms: 2_000,
+            throw_ms: 140,
+            stand_ms: 150,
+            release_ms: 1_850,
+        }
+    }
+}
+
+impl GrenadeTimings {
+    /// The longest a single step may take. All input is blocked meanwhile.
+    pub const MAX_STEP_MS: u32 = 5_000;
+    /// CS2 may miss a key or button that is pressed for a shorter time.
+    pub const MIN_PRESS_MS: u32 = 20;
+
+    pub fn sanitized(self) -> Self {
+        let pause = |ms: u32| ms.min(Self::MAX_STEP_MS);
+        let press = |ms: u32| ms.clamp(Self::MIN_PRESS_MS, Self::MAX_STEP_MS);
+        Self {
+            key_ms: press(self.key_ms),
+            draw_ms: pause(self.draw_ms),
+            look_ms: pause(self.look_ms),
+            crouch_ms: pause(self.crouch_ms),
+            aim_ms: pause(self.aim_ms),
+            throw_ms: press(self.throw_ms),
+            stand_ms: pause(self.stand_ms),
+            release_ms: pause(self.release_ms),
+        }
+    }
+
+    pub fn total_ms(&self) -> u64 {
+        [
+            self.key_ms,
+            self.draw_ms,
+            self.look_ms,
+            self.crouch_ms,
+            self.aim_ms,
+            self.throw_ms,
+            self.stand_ms,
+            self.release_ms,
+        ]
+        .into_iter()
+        .map(u64::from)
+        .sum()
+    }
+}
+
 /// Combined view of an effect for the desktop UI (definition + settings + runtime cooldown/active).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -414,6 +490,7 @@ pub struct AppSettings {
     pub legacy_migration_done: bool,
     /// Which set of built-in screamers was copied, so that deleted ones do not come back.
     pub starter_screamers: u32,
+    pub grenade_timings: GrenadeTimings,
     #[serde(deserialize_with = "known_effects")]
     pub effects: BTreeMap<EffectId, EffectConfig>,
 }
@@ -474,12 +551,14 @@ impl AppSettings {
             screamer_sounds_dir,
             legacy_migration_done: false,
             starter_screamers: 0,
+            grenade_timings: GrenadeTimings::default(),
             effects,
         }
     }
 
     /// Ensure every effect exists and values are within valid bounds.
     pub fn sanitize(&mut self) {
+        self.grenade_timings = self.grenade_timings.sanitized();
         for def in crate::effects::all_effect_definitions() {
             let entry = self.effects.entry(def.id).or_insert(EffectConfig {
                 enabled: true,
@@ -493,6 +572,10 @@ impl AppSettings {
                     .clamp(def.min_duration_seconds, def.max_duration_seconds);
             } else {
                 entry.duration_seconds = def.default_duration_seconds;
+            }
+            if def.id == EffectId::GrenadeFeet {
+                // The website shows friends for how long it runs.
+                entry.duration_seconds = (self.grenade_timings.total_ms() as u32 + 500) / 1000;
             }
         }
         if crate::hotkey::parse_hotkey(&self.emergency_hotkey).is_err() {
@@ -561,4 +644,6 @@ pub struct SettingsPatch {
     pub update_channel: Option<UpdateChannel>,
     pub screamer_images_dir: Option<String>,
     pub screamer_sounds_dir: Option<String>,
+    /// Always the whole set: a missing step gets its default.
+    pub grenade_timings: Option<GrenadeTimings>,
 }

@@ -170,6 +170,18 @@ export interface ScreamerFoldersInfo {
   soundCount: number
 }
 
+/** The steps of the grenade effect, one after another, in milliseconds. */
+export interface GrenadeTimings {
+  keyMs: number
+  drawMs: number
+  lookMs: number
+  crouchMs: number
+  aimMs: number
+  throwMs: number
+  standMs: number
+  releaseMs: number
+}
+
 export interface AppSettings {
   schemaVersion: number
   language: Language
@@ -189,6 +201,7 @@ export interface AppSettings {
   screamerSoundsDir: string
   legacyMigrationDone: boolean
   starterScreamers: number
+  grenadeTimings: GrenadeTimings
   effects: Record<EffectId, EffectConfig>
 }
 
@@ -232,6 +245,8 @@ export interface SettingsPatch {
   updateChannel?: UpdateChannel
   screamerImagesDir?: string
   screamerSoundsDir?: string
+  /** Always the whole set: a missing step gets its default, so {} resets all. */
+  grenadeTimings?: Partial<GrenadeTimings>
 }
 
 export type ScreamerFolderKind = 'images' | 'sounds'

@@ -7,11 +7,14 @@ import type {
   EffectId,
   EffectView,
   Language,
+  GrenadeTimings,
   MockScenario,
   UpdateInfo,
   ScreamerFolderKind,
   SettingsPatch,
 } from './types'
+
+const GRENADE: GrenadeTimings = { keyMs: 50, drawMs: 1800, lookMs: 140, crouchMs: 150, aimMs: 2000, throwMs: 140, standMs: 150, releaseMs: 1850 }
 
 const MOCK_BETA: UpdateInfo = {
   version: '9.1.0-beta.1',
@@ -107,6 +110,7 @@ function defaultSettings(language: Language): AppSettings {
     screamerSoundsDir: 'C:\\Users\\Player\\AppData\\Roaming\\ChaosLink\\screamer\\sounds',
     legacyMigrationDone: true,
     starterScreamers: 1,
+    grenadeTimings: { ...GRENADE },
     effects: buildDefaultEffectConfigs(),
   }
 }
@@ -114,7 +118,7 @@ function defaultSettings(language: Language): AppSettings {
 function makeBaseState(language: Language): AppState {
   const settings = defaultSettings(language)
   return {
-    appVersion: '1.1.0-beta.2',
+    appVersion: '1.1.0-beta.3',
     serverTime: Date.now(),
     roomStatus: { kind: 'stopped' },
     paused: false,
@@ -694,6 +698,7 @@ export function createMockApi(): AppApi {
           error: conflict ? 'Simulated conflict for Ctrl+Shift+F11' : null,
         }
       }
+      if (patch.grenadeTimings) state.settings.grenadeTimings = { ...GRENADE, ...patch.grenadeTimings }
       if (patch.screamerImagesDir !== undefined) {
         state.settings.screamerImagesDir = patch.screamerImagesDir
         state.screamerFolders.imagesDir = patch.screamerImagesDir

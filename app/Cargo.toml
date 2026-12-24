@@ -4,6 +4,6 @@ members = ["core", "src-tauri"]
 default-members = ["core"]
 
 [workspace.package]
-version = "1.1.0-beta.2"
+version = "1.1.0-beta.3"
 edition = "2021"
 repository = "https://github.com/egore4606/chaos-link"

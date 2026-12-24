@@ -7,7 +7,7 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tracing::warn;
 
-use crate::models::{EffectDefinition, EffectId};
+use crate::models::{EffectDefinition, EffectId, GrenadeTimings};
 use crate::WATCHDOG_MARGIN_MS;
 
 /// Hardware keyboard keys used by Chaos Link effects, mapped to PC/AT Set 1 scan codes.
@@ -545,14 +545,7 @@ pub struct EffectTimings {
     pub tap_hold_ms: u64,
     pub knife_hold_ms: u64,
     pub min_timed_ms: u64,
-    pub grenade_equip_ms: u64,
-    pub grenade_look_step_ms: u64,
-    pub grenade_after_look_ms: u64,
-    pub grenade_crouch_ms: u64,
-    pub grenade_throw_hold_ms: u64,
-    pub grenade_after_throw_ms: u64,
-    /// How long the player still cannot do anything after the grenade has left the hand.
-    pub grenade_freeze_ms: u64,
+    pub grenade: GrenadeTimings,
     pub key_repeat_ms: u64,
     pub ad_poll_ms: u64,
     pub watchdog_margin_ms: u64,
@@ -567,13 +560,7 @@ impl Default for EffectTimings {
             tap_hold_ms: 50,
             knife_hold_ms: 100,
             min_timed_ms: 1_000,
-            grenade_equip_ms: 1_800,
-            grenade_look_step_ms: 35,
-            grenade_after_look_ms: 150,
-            grenade_crouch_ms: 2_000,
-            grenade_throw_hold_ms: 140,
-            grenade_after_throw_ms: 150,
-            grenade_freeze_ms: 2_000,
+            grenade: GrenadeTimings::default(),
             key_repeat_ms: 300,
             ad_poll_ms: 40,
             watchdog_margin_ms: WATCHDOG_MARGIN_MS,
@@ -596,6 +583,7 @@ pub struct EffectEngine {
     cancel_epoch: Arc<AtomicU64>,
     cancel_notify: Arc<Notify>,
     timings: EffectTimings,
+    grenade: Mutex<GrenadeTimings>,
     ads_dir: PathBuf,
 }
 
@@ -610,6 +598,7 @@ impl EffectEngine {
             holds: Arc::new(Mutex::new(ActiveHolds::default())),
             cancel_epoch: Arc::new(AtomicU64::new(0)),
             cancel_notify: Arc::new(Notify::new()),
+            grenade: Mutex::new(timings.grenade),
             timings,
             ads_dir: PathBuf::new(),
         }
@@ -619,6 +608,18 @@ impl EffectEngine {
     pub fn with_ads_dir(mut self, dir: PathBuf) -> Self {
         self.ads_dir = dir;
         self
+    }
+
+    /// Counts from the next grenade on.
+    pub fn set_grenade_timings(&self, timings: GrenadeTimings) {
+        *self.lock_grenade() = timings;
+    }
+
+    fn lock_grenade(&self) -> std::sync::MutexGuard<'_, GrenadeTimings> {
+        match self.grenade.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        }
     }
 
     pub fn current_epoch(&self) -> u64 {
@@ -752,13 +753,7 @@ impl EffectEngine {
                 Some(Duration::from_millis(effective.saturating_add(margin)))
             }
             EffectId::GrenadeFeet => {
-                let total = self.timings.tap_hold_ms
-                    + self.timings.grenade_equip_ms
-                    + self.timings.grenade_look_step_ms * 4
-                    + self.timings.grenade_after_look_ms
-                    + self.timings.grenade_crouch_ms
-                    + self.timings.grenade_throw_hold_ms
-                    + self.timings.grenade_freeze_ms;
+                let total = self.lock_grenade().total_ms();
                 Some(Duration::from_millis(total.saturating_add(margin)))
             }
             _ => None,
@@ -897,87 +892,41 @@ impl EffectEngine {
                     .await
             }
             EffectId::GrenadeFeet => {
-                // 1. The player can only watch, from the first moment until after the explosion.
+                let steps = *self.lock_grenade();
+                let wait = |ms: u32| {
+                    self.sleep_interruptible(
+                        u64::from(ms),
+                        epoch_at_start,
+                        local_cancel,
+                        local_notify,
+                    )
+                };
+                // The player can only watch, from the first moment until after the explosion.
                 let _input_block = self.acquire_input_block()?;
 
-                // 2. Equip grenade ('4') and wait for the CS2 equip animation.
-                {
-                    let _tap = self.acquire_key_hold(KeyCode::Num4)?;
-                    self.sleep_interruptible(
-                        self.timings.tap_hold_ms,
-                        epoch_at_start,
-                        local_cancel,
-                        local_notify,
-                    )
-                    .await?;
-                }
-                self.sleep_interruptible(
-                    self.timings.grenade_equip_ms,
-                    epoch_at_start,
-                    local_cancel,
-                    local_notify,
-                )
-                .await?;
+                let grenade_key = self.acquire_key_hold(KeyCode::Num4)?;
+                wait(steps.key_ms).await?;
+                drop(grenade_key);
+                wait(steps.draw_ms).await?;
 
-                // 3. Look straight down.
-                for _ in 0..4 {
+                // Straight down, in four moves.
+                for quarter in 1..=4 {
                     self.backend.mouse_move_relative(0, 2200)?;
-                    self.sleep_interruptible(
-                        self.timings.grenade_look_step_ms,
-                        epoch_at_start,
-                        local_cancel,
-                        local_notify,
-                    )
-                    .await?;
+                    wait(steps.look_ms * quarter / 4 - steps.look_ms * (quarter - 1) / 4).await?;
                 }
-                self.sleep_interruptible(
-                    self.timings.grenade_after_look_ms,
-                    epoch_at_start,
-                    local_cancel,
-                    local_notify,
-                )
-                .await?;
+                wait(steps.crouch_ms).await?;
 
-                // 4. Crouch for two seconds, then underhand-throw with RMB.
-                let ctrl_hold = self.acquire_key_hold(KeyCode::LCtrl)?;
-                self.sleep_interruptible(
-                    self.timings.grenade_crouch_ms,
-                    epoch_at_start,
-                    local_cancel,
-                    local_notify,
-                )
-                .await?;
+                let crouch = self.acquire_key_hold(KeyCode::LCtrl)?;
+                wait(steps.aim_ms).await?;
+                // The right button throws underhand, when it is let go.
+                let throw = self.acquire_mouse_hold(MouseButton::Right)?;
+                wait(steps.throw_ms).await?;
+                drop(throw);
+                wait(steps.stand_ms).await?;
 
-                {
-                    let _rmb_hold = self.acquire_mouse_hold(MouseButton::Right)?;
-                    self.sleep_interruptible(
-                        self.timings.grenade_throw_hold_ms,
-                        epoch_at_start,
-                        local_cancel,
-                        local_notify,
-                    )
-                    .await?;
-                }
-
-                self.sleep_interruptible(
-                    self.timings.grenade_after_throw_ms,
-                    epoch_at_start,
-                    local_cancel,
-                    local_notify,
-                )
-                .await?;
-
-                // 5. The grenade is on its way. Stand up and wait for it.
-                drop(ctrl_hold);
-                self.sleep_interruptible(
-                    self.timings
-                        .grenade_freeze_ms
-                        .saturating_sub(self.timings.grenade_after_throw_ms),
-                    epoch_at_start,
-                    local_cancel,
-                    local_notify,
-                )
-                .await
+                // The grenade is on its way. Stand up and wait for it.
+                drop(crouch);
+                wait(steps.release_ms).await
             }
             EffectId::Flash => {
                 let effective = duration_ms.max(self.timings.min_timed_ms);

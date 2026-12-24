@@ -18,8 +18,8 @@ use chaos_link_core::hotkey::{parse_hotkey, HotkeyError, HotkeyKey};
 use chaos_link_core::logging::{RotatingLogWriter, SecretRedactor};
 use chaos_link_core::migration::{apply_legacy_migration, inspect_legacy_install};
 use chaos_link_core::models::{
-    AppSettings, EffectConfig, EffectId, ElevatedStatus, HotkeyStatus, JournalEntry, Language,
-    RoomStatus, ScreamerFoldersInfo, UpdateChannel,
+    AppSettings, EffectConfig, EffectId, ElevatedStatus, GrenadeTimings, HotkeyStatus,
+    JournalEntry, Language, RoomStatus, ScreamerFoldersInfo, UpdateChannel,
 };
 use chaos_link_core::room::{
     now_unix_ms, OutboundWsMessage, RoomCoordinator, PERMANENT_BLOCK_UNTIL,
@@ -339,13 +339,16 @@ fn fast_timings() -> EffectTimings {
         tap_hold_ms: 5,
         knife_hold_ms: 10,
         min_timed_ms: 30,
-        grenade_equip_ms: 15,
-        grenade_look_step_ms: 5,
-        grenade_after_look_ms: 10,
-        grenade_crouch_ms: 20,
-        grenade_throw_hold_ms: 10,
-        grenade_after_throw_ms: 10,
-        grenade_freeze_ms: 60,
+        grenade: GrenadeTimings {
+            key_ms: 5,
+            draw_ms: 15,
+            look_ms: 20,
+            crouch_ms: 10,
+            aim_ms: 20,
+            throw_ms: 10,
+            stand_ms: 10,
+            release_ms: 50,
+        },
         key_repeat_ms: 10,
         ad_poll_ms: 2,
         watchdog_margin_ms: 500,
@@ -932,7 +935,10 @@ async fn the_player_can_only_watch_the_grenade() {
     let engine = Arc::new(EffectEngine::with_timings(
         backend.clone(),
         EffectTimings {
-            grenade_freeze_ms: 400,
+            grenade: GrenadeTimings {
+                release_ms: 400,
+                ..fast_timings().grenade
+            },
             ..fast_timings()
         },
     ));
@@ -1431,6 +1437,55 @@ fn update_checker_and_hotkey_parser() {
         HotkeyError::MissingModifier
     );
     assert_eq!(parse_hotkey("").unwrap_err(), HotkeyError::Empty);
+}
+
+#[test]
+fn grenade_timings_are_kept_within_limits_and_missing_ones_get_defaults() {
+    let defaults = GrenadeTimings::default();
+    assert_eq!(defaults, defaults.sanitized());
+    assert_eq!(defaults.total_ms(), 6_280);
+
+    // What the app sends to go back to the defaults, and a file from an older version.
+    assert_eq!(
+        serde_json::from_str::<GrenadeTimings>("{}").unwrap(),
+        defaults
+    );
+    let mut settings: AppSettings = serde_json::from_value(
+        json!({ "grenadeTimings": { "drawMs": 90_000, "keyMs": 0, "aimMs": 0 } }),
+    )
+    .unwrap();
+    settings.sanitize();
+    let timings = settings.grenade_timings;
+    assert_eq!(
+        (timings.draw_ms, timings.key_ms, timings.aim_ms),
+        (5_000, 20, 0)
+    );
+    assert_eq!(timings.throw_ms, defaults.throw_ms);
+    // Friends see for how long the grenade runs.
+    assert_eq!(settings.effects[&EffectId::GrenadeFeet].duration_seconds, 7);
+}
+
+#[tokio::test]
+async fn new_grenade_timings_count_from_the_next_grenade_on() {
+    let backend = Arc::new(FakeInputBackend::new(true));
+    let engine = EffectEngine::with_timings(backend.clone(), fast_timings());
+    let dir = TempDir::new().unwrap();
+    let mut took = Vec::new();
+    for draw_ms in [15, 400] {
+        engine.set_grenade_timings(GrenadeTimings {
+            draw_ms,
+            ..fast_timings().grenade
+        });
+        let started = Instant::now();
+        let epoch = engine.current_epoch();
+        let outcome = engine
+            .execute(EffectId::GrenadeFeet, 0, 1, dir.path(), dir.path(), epoch)
+            .await;
+        assert_eq!(outcome.status, "executed");
+        took.push(started.elapsed());
+    }
+    assert!(took[1] >= Duration::from_millis(400) && took[1] > took[0]);
+    assert_eq!(backend.snapshot_clean(), (true, 0, false, false, 0));
 }
 
 #[test]

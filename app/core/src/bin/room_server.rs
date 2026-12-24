@@ -10,7 +10,7 @@ use chaos_link_core::effects::{
     OverlayHandle,
 };
 use chaos_link_core::guard::ConnectionGuard;
-use chaos_link_core::models::{AppSettings, EffectConfig, EffectId, Language};
+use chaos_link_core::models::{AppSettings, EffectConfig, EffectId, GrenadeTimings, Language};
 use chaos_link_core::room::{now_unix_ms, AdminCommand, RoomCoordinator};
 use chaos_link_core::server::{start_room_server, RoomServerContext};
 use serde::Deserialize;
@@ -178,13 +178,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             tap_hold_ms: 5,
             knife_hold_ms: 10,
             min_timed_ms: 20,
-            grenade_equip_ms: 10,
-            grenade_look_step_ms: 5,
-            grenade_after_look_ms: 5,
-            grenade_crouch_ms: 10,
-            grenade_throw_hold_ms: 5,
-            grenade_after_throw_ms: 5,
-            grenade_freeze_ms: 5,
+            grenade: GrenadeTimings {
+                key_ms: 5,
+                draw_ms: 10,
+                look_ms: 20,
+                crouch_ms: 5,
+                aim_ms: 10,
+                throw_ms: 5,
+                stand_ms: 5,
+                release_ms: 5,
+            },
             key_repeat_ms: 5,
             ad_poll_ms: 5,
             watchdog_margin_ms: 500,

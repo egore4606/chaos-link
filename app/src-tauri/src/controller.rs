@@ -167,6 +167,7 @@ impl AppController {
         let backend = PlatformInputBackend::new(Arc::clone(&hooks));
         PlatformInputBackend::install_panic_release_hook();
         let engine = Arc::new(EffectEngine::new(backend).with_ads_dir(paths.ads_dir()));
+        engine.set_grenade_timings(loaded.settings.grenade_timings);
 
         // Inspect legacy Inno Setup installation if migration has not already completed.
         let (legacy_inspection, legacy_migration) = if !loaded.settings.legacy_migration_done {
@@ -949,6 +950,9 @@ impl AppController {
                     d.settings.screamer_sounds_dir = trimmed.to_string();
                 }
             }
+            if let Some(timings) = patch.grenade_timings {
+                d.settings.grenade_timings = timings;
+            }
             d.settings.sanitize();
             let (img_cnt, snd_cnt) = count_screamer_media(
                 &PathBuf::from(&d.settings.screamer_images_dir),
@@ -970,6 +974,18 @@ impl AppController {
         if let Some(spec) = new_hotkey_spec {
             let hk_status = self.hooks.update_hotkey(spec);
             self.lock_data().hotkey = hk_status;
+        }
+
+        if patch.grenade_timings.is_some() {
+            self.engine
+                .set_grenade_timings(full_settings.grenade_timings);
+            if let Some(config) = full_settings.effects.get(&EffectId::GrenadeFeet) {
+                self.coordinator.update_effect_config(
+                    EffectId::GrenadeFeet,
+                    config.clone(),
+                    now_unix_ms(),
+                );
+            }
         }
 
         save_settings(&self.paths, &full_settings).map_err(|e| e.to_string())?;

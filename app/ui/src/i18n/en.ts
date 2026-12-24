@@ -1,4 +1,4 @@
-import type { EffectId, RoomStep, UpdateChannel, UpdateFailure } from '../types'
+import type { EffectId, RoomStep, UpdateChannel, UpdateFailure, GrenadeTimings } from '../types'
 
 type Pair = readonly [title: string, text: string]
 
@@ -34,6 +34,7 @@ export interface Dictionary {
     testing(n: number): string; testCancel: string; scene: string; less: string; more: string; images(n: number): string
     sounds(n: number): string; imagesNote: string; soundsNote: string; noMedia: string; openFolder: string; chooseFolder: string
     ownAd: string; ownAdNote: string
+    timings: string; timingsNote(total: string): string; milliseconds: string; resetTimings: string; steps: Record<keyof GrenadeTimings, string>
   }
   journal: {
     title: string; note: string; clear: string; empty: string; you: string; test: string; hotkey: string; paused: string
@@ -206,6 +207,20 @@ export const en: Dictionary = {
     noMedia: 'While the picture folder is empty, the screen shows a red exclamation mark.',
     ownAd: 'Your own ad',
     ownAdNote: 'Put a picture and a sound in the folder to show those.',
+    timings: 'Timing',
+    timingsNote: total => `${total} s in total. 1000 ms are one second.`,
+    milliseconds: 'ms',
+    resetTimings: 'Reset timing',
+    steps: {
+      keyMs: 'Hold the key 4',
+      drawMs: 'Grenade drawn → look down',
+      lookMs: 'Turning the view down',
+      crouchMs: 'Looked down → crouch',
+      aimMs: 'Crouched → right button',
+      throwMs: 'Hold the right button',
+      standMs: 'Thrown → stand up',
+      releaseMs: 'Stood up → control is back',
+    },
     openFolder: 'Open',
     chooseFolder: 'Other folder',
   },

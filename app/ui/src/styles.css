@@ -119,6 +119,8 @@ kbd.hot { background: var(--red); color: #fff; box-shadow: inset 0 0 0 3px #c967
 .key[aria-pressed=true] { outline: 4px solid var(--sun); outline-offset: -1px }
 .details { position: sticky; top: 26px }
 .details h1 { margin-top: 16px; font-size: 23px }
+.timings .row { min-height: 46px; padding: 5px 0 }
+.timings .row:first-child { margin-top: 10px }
 .details h1 + p { margin: 4px 0 8px; color: var(--soft) }
 .monitor { border: 9px solid var(--ink); border-radius: 16px; background: var(--ink) }
 .scene { position: relative; overflow: hidden; border-radius: 8px; background: #7fa9c4 }

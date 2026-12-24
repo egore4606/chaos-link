@@ -110,6 +110,26 @@ const tests = {
     await app.button('Проверить на себе').waitFor()
     await app.done()
   },
+  async 'every step of the grenade has its own time'() {
+    const app = await open()
+    await app.tab('Эффекты')
+    await app.page.locator('.key', { hasText: 'Граната под себя' }).click()
+    await app.see('Всего 6,3 с')
+    const draw = app.page.getByRole('textbox', { name: 'Достал гранату → смотрит вниз' })
+    await draw.fill('1000')
+    await draw.press('Enter')
+    await app.see('Всего 5,5 с')
+    await app.button('Присел → нажимает ПКМ: Больше').click()
+    await app.see('Всего 5,5 с')
+    const hold = app.page.getByRole('textbox', { name: 'Держать ПКМ', exact: true })
+    await hold.fill('9')
+    await hold.press('Enter')
+    assert.equal(await hold.inputValue(), '20')
+    await app.button('Вернуть как было').click()
+    await app.see('Всего 6,3 с')
+    assert.equal(await draw.inputValue(), '1800')
+    await app.done()
+  },
   async 'settings: shortcut, language and delete question'() {
     const app = await open()
     await app.tab('Настройки')

@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { Scene, useHit } from './Scene'
-import type { EffectId, EffectView, ScreamerFolderKind } from './types'
+import type { EffectId, EffectView, GrenadeTimings, ScreamerFolderKind } from './types'
 import { duration, GROUPS, Icon, Stepper, Switch, type Page } from './ui'
 
 export function EffectsPage(page: Page & { selected: EffectId; onSelect(id: EffectId): void }) {
@@ -36,7 +36,21 @@ function Details({ state, t, api, now, run, effect, hit }: Page & { effect: Effe
       ? <button className="button" onClick={() => void run(api.cancelTestEffect())}><strong>{t.effects.testing(Math.max(1, Math.ceil((testing.executeAt - now) / 1000)))}</strong>{t.effects.testCancel}</button>
       : <button className="button main" onClick={() => void run(api.testEffect(id))}>{t.effects.test}</button>}
       <small>{t.effects.testHint}</small></div>
+    {id === 'grenade_feet' && <Timings state={state} t={t} api={api} run={run}/>}
   </section>
+}
+
+const STEPS: Array<keyof GrenadeTimings> = ['keyMs', 'drawMs', 'lookMs', 'crouchMs', 'aimMs', 'throwMs', 'standMs', 'releaseMs']
+
+/** Every step of the grenade in the order it happens. */
+function Timings({ state, t, api, run }: Pick<Page, 'state' | 't' | 'api' | 'run'>) {
+  const timings = state.settings.grenadeTimings
+  const total = STEPS.reduce((sum, step) => sum + timings[step], 0)
+  return <div className="timings">
+    <div className="row"><span><b>{t.effects.timings}</b><small>{t.effects.timingsNote((total / 1000).toFixed(1))}</small></span><span><button className="chip" onClick={() => void run(api.updateSettings({ grenadeTimings: {} }))}>{t.effects.resetTimings}</button></span></div>
+    {STEPS.map(step => <Stepper key={step} t={t} title={t.effects.steps[step]} unit={t.effects.milliseconds} min={step === 'keyMs' || step === 'throwMs' ? 20 : 0} max={5000} step={50} value={timings[step]}
+      onChange={value => void run(api.updateSettings({ grenadeTimings: { ...timings, [step]: value } }))}/>)}
+  </div>
 }
 
 function Folders({ state, t, api, run }: Pick<Page, 'state' | 't' | 'api' | 'run'>) {
