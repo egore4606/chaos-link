@@ -6,26 +6,25 @@
 
 1. Создайте отдельную короткую ветку от актуальной `main`.
 2. Не добавляйте в коммиты сгенерированные установщики, рабочие учётные данные, логи, пользовательские файлы скримеров или результаты развёртывания.
-3. Все команды агента должны оставаться в списке разрешённых. Произвольное выполнение команд, скрытая работа, постоянное закрепление в системе и обход античита не входят в задачи проекта.
+3. Друзья могут запускать только эффекты из списка. Произвольное выполнение команд, скрытая работа, постоянное закрепление в системе и обход античита не входят в задачи проекта.
 4. Обновляйте документацию при изменении поведения или настроек.
 
 ## Локальные проверки
 
-```powershell
-dotnet restore ChaosLink.sln
-dotnet build ChaosLink.sln --configuration Release --no-restore
+```sh
+cd app
+cargo fmt --all -- --check
+cargo clippy -p chaos-link-core --all-targets -- -D warnings
+cargo test -p chaos-link-core
+cargo build -p chaos-link-core --bin room_server && node scripts/protocol-test.mjs target/debug/room_server
 
-cd apps/web
+cd ui
 npm ci
-npm run lint
 npm run build
+npx playwright install chromium && npm test
 ```
 
-При изменении протокола запустите сервер и smoke-тест синхронизации:
-
-```powershell
-node scripts/smoke-test.mjs
-```
+Программа для Windows, установщик и проверка настоящей комнаты собираются и запускаются в GitHub Actions (`app.yml`).
 
 ## Pull request
 

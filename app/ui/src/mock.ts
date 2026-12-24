@@ -174,6 +174,7 @@ export function createMockApi(): AppApi {
   }
 
   const makeOnlineState = (lang: Language): AppState => {
+    const [first, second, third] = lang === 'ru' ? ['Егор', 'Макс', 'Спамер'] : ['Alex', 'Max', 'Spammer']
     const now = Date.now()
     const base = makeBaseState(lang)
     base.roomStatus = { kind: 'online', startedAt: now - 180_000 }
@@ -187,7 +188,7 @@ export function createMockApi(): AppApi {
     base.guests = [
       {
         id: 'g-1',
-        name: 'Егор',
+        name: first,
         joinedAt: now - 160_000,
         lastActionAt: now - 12_000,
         lastActionEffectId: 'jump',
@@ -196,7 +197,7 @@ export function createMockApi(): AppApi {
       },
       {
         id: 'g-2',
-        name: 'Макс',
+        name: second,
         joinedAt: now - 95_000,
         lastActionAt: now - 40_000,
         lastActionEffectId: 'flash',
@@ -205,7 +206,7 @@ export function createMockApi(): AppApi {
       },
       {
         id: 'g-3',
-        name: 'Спамер',
+        name: third,
         joinedAt: now - 50_000,
         lastActionAt: now - 35_000,
         lastActionEffectId: 'screamer',
@@ -216,7 +217,7 @@ export function createMockApi(): AppApi {
     base.activeBlocks = [
       {
         id: 'blk-1',
-        name: 'Спамер',
+        name: third,
         hasAddressBlock: true,
         blockedUntil: now + 25_000,
         blockedPermanently: false,
@@ -231,7 +232,7 @@ export function createMockApi(): AppApi {
       {
         eventId: 'evt-3',
         timestamp: now - 12_000,
-        actor: 'Егор',
+        actor: first,
         effectId: 'jump',
         effectLabel: 'Прыжок',
         status: 'executed',
@@ -242,14 +243,14 @@ export function createMockApi(): AppApi {
         timestamp: now - 35_000,
         actor: 'Хозяин',
         effectId: 'user_block',
-        effectLabel: 'Блокировка: Спамер',
+        effectLabel: `Блокировка: ${third}`,
         status: 'executed',
         detail: 'Пользователь заблокирован на 30 секунд',
       },
       {
         eventId: 'evt-1',
         timestamp: now - 40_000,
-        actor: 'Макс',
+        actor: second,
         effectId: 'knife',
         effectLabel: 'Достать нож',
         status: 'failed',

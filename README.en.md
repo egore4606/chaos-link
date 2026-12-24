@@ -1,63 +1,45 @@
-![Warning: the application, user interface, installer, and primary documentation are in Russian](docs/russian-language-warning.svg)
-
-<p align="center"><strong>This English page is a project overview. Use the <a href="README.md">Russian README</a> for the current setup and operating instructions.</strong></p>
-
 # Chaos Link
 
-**Let your friends sabotage your CS2 session from their phones in real time.**
+**Your friends press buttons on their phones and mess with your CS2 game.**
 
-[![CI](https://github.com/egore4606/chaos-link/actions/workflows/ci.yml/badge.svg)](https://github.com/egore4606/chaos-link/actions/workflows/ci.yml)
-[![Latest release](https://img.shields.io/github/v/release/egore4606/chaos-link)](https://github.com/egore4606/chaos-link/releases/latest)
-[![Windows](https://img.shields.io/badge/host-Windows-0078D4?logo=windows)](README.md#требования)
+[Русский](README.md) · [Website and demo](https://chaos.egore4606.eu) · [Download](https://github.com/egore4606/chaos-link/releases/latest/download/ChaosLink-Setup.exe)
 
-## Easy setup — three steps
+![Chaos Link window with an open room](docs/app-room.en.png)
 
-1. **[Download ChaosLink-Setup.exe](https://github.com/egore4606/chaos-link/releases/latest/download/ChaosLink-Setup.exe)** from the latest release.
-2. Run the normal setup wizard. Installation is fully offline: .NET, AutoHotkey, and `cloudflared` are already inside the EXE.
-3. Start Chaos Link from its shortcut and send your friends the displayed **invitation link** (the `invite` command copies it). They only enter a name. Normal startup no longer requires a UAC prompt.
+## Getting started
 
-The Start menu provides Start, Stop, Files, and Uninstall actions; desktop shortcuts are optional in the wizard. The live console accepts `status`, `info`, `restart`, `stop`, `folder`, and `help`.
+1. Download [ChaosLink-Setup.exe](https://github.com/egore4606/chaos-link/releases/latest/download/ChaosLink-Setup.exe) and install it. No administrator rights needed.
+2. Press "Open the room", then "Copy the link", and send it to your friends. It opens right on their phones, nothing to install.
+3. Start CS2.
 
-> [!CAUTION]
-> Do not disable Microsoft Defender or Chrome Safe Browsing. Until releases use a trusted publisher certificate, Windows may warn that a new executable has an unknown publisher. Download only from this repository's Releases page and compare its SHA-256 value with `SHA256SUMS.txt`. See [build trust and code signing](docs/TRUST_AND_SIGNING.md).
-
-Chaos Link turns an ordinary game with friends into a shared chaos challenge. Run it on the consenting player's Windows PC, send the room link to friends, and let them make the match harder from their phones: force a jump or reload, draw the knife, jerk the aim, block movement, flash the screen, or trigger a random screamer. Everyone sees the same cooldowns in real time.
+Too much fun? `Ctrl+Shift+F12` releases every key, clears the screen and pauses the room. It works on top of the game, and you can change the shortcut.
 
 > [!IMPORTANT]
-> Chaos Link intentionally affects keyboard, mouse, screen, and audio input on the host PC. Install and run it only with the gaming-PC owner's informed permission. It has no autostart, hidden service, remote shell, DLL injection, or game-memory access.
+> The app presses keys, moves the mouse and draws over the game. Install it only on your own computer and give the link only to people you know.
 
-![Chaos Link desktop and mobile control panel](docs/ui-concept.png)
+> [!CAUTION]
+> The installer has no code signature yet, so Windows may warn about an unknown publisher. Do not turn off any protection for it. Download it only from here and [compare its SHA-256](docs/TRUST_AND_SIGNING.md).
 
-## Main features
+## What friends can do
 
-- Any number of browser controllers in one room
-- Shared server-authoritative cooldowns
-- Admin pause, per-effect cooldown settings, and timed, permanent, or manually released guest blocks
-- Eleven allow-listed AutoHotkey v2 effects, including fire blocking and a grenade-under-feet sequence
-- User-managed random screamer images and sounds
-- LAN access and an optional temporary Cloudflare Quick Tunnel
-- One-file offline Windows installer with Start, Stop, and Uninstall shortcuts
-- Emergency input release from the admin panel or `Ctrl+Shift+F12`
+| Group | Effects |
+| --- | --- |
+| Movement | Jump, crouch, block WASD |
+| Weapon | Reload, pull out the knife, drop the weapon, hold left click, grenade at your feet |
+| Screen and mouse | Jerk the aim, white flash, jumpscare |
 
-## Architecture
+Each effect can be turned off, given its own break and duration, and tried on yourself. Breaks are shared by all friends. Jumpscare pictures and sounds come from your own folders.
 
-```mermaid
-flowchart LR
-    C1["Friend's browser"] -->|HTTPS / WebSocket| S["Chaos Link server"]
-    C2["Admin browser"] -->|HTTPS / WebSocket| S
-    S -->|Allow-listed command| A["Windows agent"]
-    A -->|Effect ID + duration| H["AutoHotkey v2"]
-    H --> G["CS2 / host desktop"]
-    A -->|Execution result| S
-    S -->|Shared state and cooldowns| C1
-    S -->|Shared state and cooldowns| C2
-```
+![Effects tab](docs/app-effects.en.png)
 
-The browser authenticates to the ASP.NET Core server. The server validates the room and role, serializes state changes, and forwards accepted effect IDs to the single gaming-PC agent. The browser never communicates with AutoHotkey directly.
+A guest can be muted for 30 seconds or blocked for good. A new password makes the old link useless and disconnects everybody.
 
-The installer supports Russian and English; the application console is currently in Russian, and the web dashboard can switch between Russian and English. The installer supports 64-bit Windows 10 (1607+) and Windows 11 and needs internet only when starting the public tunnel. Detailed requirements, development commands, effect descriptions, security notes, and support instructions are maintained in the [primary Russian README](README.md).
+## How it works
 
-> [!NOTE]
-> The generated `https://*.trycloudflare.com` address changes after each restart. The invitation link on [chaos.egore4606.eu](https://chaos.egore4606.eu) stays the same: the app reports its new address to the website. Commands and passwords go directly through the tunnel.
+The room runs on your computer. The website only tells a phone where to find it: the password and the button presses go through a Cloudflare tunnel, not through the website. The tunnel address changes every time, the link for friends stays the same. See the [protocol](docs/protocol.md) (in Russian).
 
-No open-source license has been granted yet. Unless a license is added, the repository remains publicly viewable source with all rights reserved by its owner.
+The app does not touch the game's files or memory and injects nothing into it. Still, the anti-cheat decides, and nobody can promise for it: play private matches, follow the platform's rules and keep Trusted Mode on.
+
+It needs 64-bit Windows 10 or 11 and an internet connection. Remove it in Windows Settings like any other app; the uninstaller can also delete your settings. There is no service, no firewall change, and it starts with Windows only if you turn that on.
+
+Development notes are in the [Russian README](README.md#для-разработки). There is no open-source license yet: the source can be viewed, all rights stay with the owner.

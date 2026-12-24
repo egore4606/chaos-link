@@ -1,6 +1,7 @@
 name: Windows App
 
 on:
+  workflow_call:
   push:
     branches: [main, feat/shared-website, feat/windows-app]
   pull_request:
@@ -144,3 +145,12 @@ jobs:
           path: |
             dist-app/ChaosLink-Setup.exe
             dist-app/SHA256SUMS.txt
+
+  # The name that branch protection on main waits for.
+  build:
+    if: always()
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check that both jobs passed
+        run: test "${{ needs.linux.result }}/${{ needs.windows.result }}" = success/success
