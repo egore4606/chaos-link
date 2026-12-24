@@ -1,0 +1,26 @@
+#[cfg(windows)]
+pub use crate::win32::{
+    dpapi::DpapiSecretProtector as PlatformSecretProtector,
+    hooks::HookService,
+    input::Win32InputBackend as PlatformInputBackend,
+    job::JobObject,
+    system::{
+        detect_elevated_foreground, detect_windows_language as detect_os_language,
+        find_legacy_inno_install, launch_elevated_self, open_path_in_shell, resolve_storage_paths,
+        run_legacy_uninstaller, set_autostart, signal_running_instance_to_quit_and_wait,
+        wait_for_pid_exit, ShutdownSignalGuard,
+    },
+};
+
+#[cfg(windows)]
+pub fn platform_protector() -> std::sync::Arc<dyn chaos_link_core::storage::SecretProtector> {
+    std::sync::Arc::new(PlatformSecretProtector)
+}
+
+#[cfg(not(windows))]
+pub use crate::win32::stub::{
+    detect_elevated_foreground, detect_os_language, find_legacy_inno_install, launch_elevated_self,
+    open_path_in_shell, platform_protector, resolve_storage_paths, run_legacy_uninstaller,
+    set_autostart, signal_running_instance_to_quit_and_wait, wait_for_pid_exit, HookService,
+    ShutdownSignalGuard, StubInputBackend as PlatformInputBackend,
+};
