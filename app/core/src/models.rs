@@ -63,10 +63,15 @@ pub enum EffectId {
     Keyhole,
     Footsteps,
     Message,
+    Pistol,
+    SpamLmb,
+    SpamRmb,
+    SilentReload,
+    RandomBuy,
 }
 
 impl EffectId {
-    pub const ALL: [EffectId; 17] = [
+    pub const ALL: [EffectId; 22] = [
         EffectId::Knife,
         EffectId::Reload,
         EffectId::Jump,
@@ -84,6 +89,11 @@ impl EffectId {
         EffectId::Keyhole,
         EffectId::Footsteps,
         EffectId::Message,
+        EffectId::Pistol,
+        EffectId::SpamLmb,
+        EffectId::SpamRmb,
+        EffectId::SilentReload,
+        EffectId::RandomBuy,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -105,6 +115,11 @@ impl EffectId {
             EffectId::Keyhole => "keyhole",
             EffectId::Footsteps => "footsteps",
             EffectId::Message => "message",
+            EffectId::Pistol => "pistol",
+            EffectId::SpamLmb => "spam_lmb",
+            EffectId::SpamRmb => "spam_rmb",
+            EffectId::SilentReload => "silent_reload",
+            EffectId::RandomBuy => "random_buy",
         }
     }
 
@@ -127,6 +142,11 @@ impl EffectId {
             "keyhole" => Some(EffectId::Keyhole),
             "footsteps" => Some(EffectId::Footsteps),
             "message" => Some(EffectId::Message),
+            "pistol" => Some(EffectId::Pistol),
+            "spam_lmb" => Some(EffectId::SpamLmb),
+            "spam_rmb" => Some(EffectId::SpamRmb),
+            "silent_reload" => Some(EffectId::SilentReload),
+            "random_buy" => Some(EffectId::RandomBuy),
             _ => None,
         }
     }
@@ -230,6 +250,53 @@ impl GrenadeTimings {
         .into_iter()
         .map(u64::from)
         .sum()
+    }
+}
+
+/// What `random_buy` may buy. An item is a cell of the buy menu, written the way it is typed:
+/// 42 is column 4, row 2.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BuySettings {
+    /// How many different items one press buys.
+    pub count: u32,
+    pub items: Vec<u8>,
+}
+
+impl BuySettings {
+    pub const MAX_COUNT: u32 = 5;
+    /// Rows in the columns equipment, pistols, mid-tier, rifles and grenades.
+    const ROWS: [u8; 5] = [4, 5, 5, 5, 5];
+
+    pub fn all_items() -> Vec<u8> {
+        (1..=5u8)
+            .zip(Self::ROWS)
+            .flat_map(|(column, rows)| (1..=rows).map(move |row| column * 10 + row))
+            .collect()
+    }
+
+    /// Drops cells that do not exist. An empty list means "anything".
+    pub fn sanitized(self) -> Self {
+        let mut items: Vec<u8> = Self::all_items()
+            .into_iter()
+            .filter(|item| self.items.contains(item))
+            .collect();
+        if items.is_empty() {
+            items = Self::all_items();
+        }
+        Self {
+            count: self.count.clamp(1, Self::MAX_COUNT),
+            items,
+        }
+    }
+}
+
+impl Default for BuySettings {
+    fn default() -> Self {
+        Self {
+            count: 1,
+            items: Self::all_items(),
+        }
     }
 }
 
@@ -491,6 +558,7 @@ pub struct AppSettings {
     /// Which set of built-in screamers was copied, so that deleted ones do not come back.
     pub starter_screamers: u32,
     pub grenade_timings: GrenadeTimings,
+    pub buy: BuySettings,
     #[serde(deserialize_with = "known_effects")]
     pub effects: BTreeMap<EffectId, EffectConfig>,
 }
@@ -515,6 +583,9 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
+    /// Raise when a default changes that existing hosts should get as well.
+    const SCHEMA_VERSION: u32 = 2;
+
     pub fn default_with(
         language: Language,
         local_room: String,
@@ -533,7 +604,7 @@ impl AppSettings {
             );
         }
         Self {
-            schema_version: 1,
+            schema_version: Self::SCHEMA_VERSION,
             language,
             consent_accepted: false,
             consent_version: CONSENT_VERSION,
@@ -552,6 +623,7 @@ impl AppSettings {
             legacy_migration_done: false,
             starter_screamers: 0,
             grenade_timings: GrenadeTimings::default(),
+            buy: BuySettings::default(),
             effects,
         }
     }
@@ -559,6 +631,16 @@ impl AppSettings {
     /// Ensure every effect exists and values are within valid bounds.
     pub fn sanitize(&mut self) {
         self.grenade_timings = self.grenade_timings.sanitized();
+        self.buy = std::mem::take(&mut self.buy).sanitized();
+        if self.schema_version < 2 {
+            // Ten seconds without legs were too long. Whoever chose another time keeps it.
+            if let Some(wasd) = self.effects.get_mut(&EffectId::BlockWasd) {
+                if wasd.duration_seconds == 10 {
+                    wasd.duration_seconds = 4;
+                }
+            }
+        }
+        self.schema_version = self.schema_version.max(Self::SCHEMA_VERSION);
         for def in crate::effects::all_effect_definitions() {
             let entry = self.effects.entry(def.id).or_insert(EffectConfig {
                 enabled: true,
@@ -646,4 +728,5 @@ pub struct SettingsPatch {
     pub screamer_sounds_dir: Option<String>,
     /// Always the whole set: a missing step gets its default.
     pub grenade_timings: Option<GrenadeTimings>,
+    pub buy: Option<BuySettings>,
 }

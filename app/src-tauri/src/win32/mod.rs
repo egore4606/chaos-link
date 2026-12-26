@@ -4,6 +4,8 @@
 //! with explicit soundness comments.
 
 #[cfg(windows)]
+pub mod audio;
+#[cfg(windows)]
 pub mod dpapi;
 #[cfg(windows)]
 pub mod fullscreen;

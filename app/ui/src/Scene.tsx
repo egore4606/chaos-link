@@ -70,10 +70,25 @@ function Rifle() {
 function Knife() {
   return <g className="blade"><path d="M724 640l-40-130 84-52 190 90v120Z" fill="#31508a"/><path d="M684 510l84-52 16 28-90 54Z" fill="#20386a"/><path d="M640 446c10-30 60-46 96-30 30 14 48 44 34 70s-60 42-88 30-52-40-42-70Z" fill="#2b2431"/><path d="M650 470l-26-78 34-14 30 74Z" fill="#6c627c"/><path d="M596 396l72-28 6 16-72 28Z" fill="#40384c"/><path d="M614 386C590 320 570 250 578 170c40 44 66 116 76 200Z" fill="#dfe7ee"/><path d="M614 386C590 320 570 250 578 170c12 60 30 130 54 208Z" fill="#9fb0be"/><path d="M666 470c20-12 40-8 48 4M676 494c18-10 36-6 42 4" stroke="#4d4358" strokeWidth="5" strokeLinecap="round" fill="none"/></g>
 }
+function Pistol() {
+  return <g className="sidearm"><g transform="translate(552 384) rotate(24)">
+    <path d="M180 124l180 80-46 116-176-112Z" fill="#31508a"/><path d="M180 124l36 16-38 78-36-22Z" fill="#20386a"/>
+    <path d="M0 16h196c8 0 14 6 14 14v32H18l-18-10Z" fill="#40384c"/><path d="M0 16h196l14 14H0Z" fill="#6c627c"/>
+    <path d="M98 22h54v14H98Z" fill="#211a2c"/><path d="M16 4h12v14H16ZM176 4h14v14h-14Z" fill="#2b2431"/>
+    <path d="M18 62h168v18H36l-18-8Z" fill="#2b2431"/><path d="M104 80h46v30h-46Z" fill="none" stroke="#2b2431" strokeWidth="10" strokeLinejoin="round"/>
+    <path d="M148 76h54l22 104h-56Z" fill="#40384c"/>
+    <path d="M138 92c16-14 58-16 74 4 14 18 14 54-6 74s-58 14-72-6-10-58 4-72Z" fill="#2b2431"/>
+    <path d="M150 112h44M154 134h42M158 156h36" stroke="#4d4358" strokeWidth="5" strokeLinecap="round" fill="none"/>
+  </g></g>
+}
 function Overlays({ effect }: { effect: string }) {
   return <>
     {effect === 'block_wasd' && <g className="caps">{[['W', 442, 380], ['A', 358, 464], ['S', 442, 464], ['D', 526, 464]].map(([key, x, y]) => <g key={key} transform={`translate(${x} ${y})`}><rect width="76" height="78" rx="14" fill="#8d84a0"/><rect width="76" height="66" rx="14" fill="#f6f2ff"/><text x="38" y="45" textAnchor="middle">{key}</text></g>)}<path d="M340 560 624 372" stroke="#ee3524" strokeWidth="18" strokeLinecap="round"/></g>}
     {effect === 'block_lmb' && <g className="caps"><rect x="410" y="352" width="140" height="206" rx="70" fill="#f6f2ff"/><path d="M476 352c-40 4-66 34-66 74v14h66Z" fill="#ee3524"/><path d="M410 440h140M480 352v88" stroke="#1d1530" strokeWidth="7"/><rect x="410" y="352" width="140" height="206" rx="70" fill="none" stroke="#1d1530" strokeWidth="7"/></g>}
+    {effect === 'spam_lmb' && <g className="caps"><rect x="410" y="352" width="140" height="206" rx="70" fill="#f3efe6"/><path className="click" d="M476 352c-40 4-66 34-66 74v14h66Z" fill="#ee3524"/><path d="M410 440h140M480 352v88" stroke="#25203a" strokeWidth="7"/><rect x="410" y="352" width="140" height="206" rx="70" fill="none" stroke="#25203a" strokeWidth="7"/><g className="click" stroke="#e0b44c" strokeWidth="10" strokeLinecap="round"><path d="M376 376l22 14M396 328l18 22M440 306l4 28"/></g></g>}
+    {effect === 'spam_rmb' && <g className="caps"><rect x="410" y="352" width="140" height="206" rx="70" fill="#f3efe6"/><path className="click" d="M484 352c40 4 66 34 66 74v14h-66Z" fill="#ee3524"/><path d="M410 440h140M480 352v88" stroke="#25203a" strokeWidth="7"/><rect x="410" y="352" width="140" height="206" rx="70" fill="none" stroke="#25203a" strokeWidth="7"/><g className="click" stroke="#e0b44c" strokeWidth="10" strokeLinecap="round"><path d="M584 376l-22 14M564 328l-18 22M520 306l-4 28"/></g></g>}
+    {effect === 'silent_reload' && <g className="caps"><rect x="394" y="366" width="172" height="140" rx="22" fill="#f3efe6" stroke="#25203a" strokeWidth="7"/><path d="M424 416v40h28l40 30v-100l-40 30Z" fill="#25203a"/><path d="m508 416 34 40m0-40-34 40" stroke="#ee3524" strokeWidth="12" strokeLinecap="round"/></g>}
+    {effect === 'random_buy' && <g className="buy-menu"><rect x="220" y="138" width="520" height="324" rx="18" fill="#25203a" stroke="#f3efe6" strokeWidth="6"/><text x="248" y="182" fontSize="30" fill="#7dff8a">$ 4200</text>{[0, 1, 2, 3, 4].map(col => [0, 1, 2, 3].map(row => <rect key={`${col}-${row}`} className={col === 3 && row === 1 ? 'pick' : undefined} x={246 + col * 96} y={202 + row * 60} width="84" height="48" rx="9" fill={col === 3 && row === 1 ? '#e0b44c' : '#3a3352'}/>))}<path d="M548 286h54v11h-20l-4 11h-10l3-11h-23Z" fill="#25203a"/></g>}
     {effect === 'grenade_feet' && <><g className="grenade"><ellipse cx="480" cy="500" rx="46" ry="52" fill="#4f6b3c"/><path d="M500 456c30 14 36 74 4 92 40-6 40-86-4-92Z" fill="#37502a"/><path d="M462 430h36v24h-36Z" fill="#2b2431"/><path d="M494 432c30-6 44 16 42 46" stroke="#9b91aa" strokeWidth="9" fill="none" strokeLinecap="round"/><circle cx="448" cy="436" r="13" fill="none" stroke="#ffc81f" strokeWidth="6"/></g>
       <g className="boom"><path d="M480 250l54 96 98-56-34 108 116 20-108 50 72 92-114-24-10 118-74-94-74 94-10-118-114 24 72-92-108-50 116-20-34-108 98 56Z" fill="#ee3524"/><path d="M480 326l34 62 62-34-22 66 72 14-68 30 44 58-70-16-6 74-46-60-46 60-6-74-70 16 44-58-68-30 72-14-22-66 62 34Z" fill="#ffc81f"/></g></>}
     {effect === 'swap_wasd' && <g className="caps">{[['S', 442, 380], ['D', 358, 464], ['W', 442, 464], ['A', 526, 464]].map(([key, x, y]) => <g key={key} transform={`translate(${x} ${y})`}><rect width="76" height="78" rx="14" fill="#8d84a0"/><rect width="76" height="66" rx="14" fill="#ffc81f"/><text x="38" y="45" textAnchor="middle">{key}</text></g>)}</g>}
@@ -110,7 +125,7 @@ export function Scene({ hit, caption, label }: { hit: Hit; caption: string; labe
         <linearGradient id="shade"><stop stopColor="#8a4f2e"/><stop offset="1" stopColor="#b87443"/></linearGradient>
         <linearGradient id="lit"><stop stopColor="#f3bd74"/><stop offset=".5" stopColor="#f9cf8c"/></linearGradient>
       </defs>
-      <g transform="translate(-38 18)"><World/></g><Rifle/>{hit.id === 'knife' && <Knife/>}
+      <g transform="translate(-38 18)"><World/></g><Rifle/>{hit.id === 'knife' && <Knife/>}{hit.id === 'pistol' && <Pistol/>}
       <g className="aim" stroke="#1d1530" strokeWidth="7" strokeLinecap="round"><path d="M480 320v-18m0 60v18m-20-39h-18m59 0h18"/><path d="M480 320v-18m0 60v18m-20-39h-18m59 0h18" stroke="#7dff8a" strokeWidth="3.500"/></g>
       <Overlays effect={hit.id}/>
       <g className="hud"><rect x="24" y="536" width="126" height="44" rx="12"/><path d="M48 548h9v9h9v9h-9v9h-9v-9h-9v-9h9Z" transform="translate(-1 -3)" fill="#7dff8a"/><text x="82" y="567" textLength="54" lengthAdjust="spacingAndGlyphs">100</text></g>

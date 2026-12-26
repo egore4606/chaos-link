@@ -5,7 +5,7 @@ use image::codecs::webp::WebPDecoder;
 use image::imageops::FilterType;
 use image::{AnimationDecoder, DynamicImage, RgbaImage};
 use rodio::buffer::SamplesBuffer;
-use rodio::{Decoder, OutputStream, Sink, Source};
+use rodio::{Decoder, Sink, Source};
 use std::fs::File;
 use std::io::{BufReader, Cursor, Read, Seek};
 use std::mem::{size_of, zeroed};
@@ -37,6 +37,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_EX_TRANSPARENT, WS_POPUP,
 };
 
+use crate::win32::audio;
 use crate::win32::fullscreen::{refuse_in_exclusive_fullscreen, take_foreground, GameSuspension};
 use crate::win32::system::to_wide;
 
@@ -48,25 +49,57 @@ const AD_PICTURES: [&[u8]; 2] = [
 const AD_VOICE: &[u8] = include_bytes!("../../media/ad.ogg");
 const AD_BLINK_MS: u32 = 700;
 
-/// Single steps on concrete from Counter-Strike 2, see `THIRD_PARTY_NOTICES.md`.
-const FOOTSTEPS: [&[u8]; 17] = [
-    include_bytes!("../../media/cs2-step-01.ogg"),
-    include_bytes!("../../media/cs2-step-02.ogg"),
-    include_bytes!("../../media/cs2-step-03.ogg"),
-    include_bytes!("../../media/cs2-step-04.ogg"),
-    include_bytes!("../../media/cs2-step-05.ogg"),
-    include_bytes!("../../media/cs2-step-06.ogg"),
-    include_bytes!("../../media/cs2-step-07.ogg"),
-    include_bytes!("../../media/cs2-step-08.ogg"),
-    include_bytes!("../../media/cs2-step-09.ogg"),
-    include_bytes!("../../media/cs2-step-10.ogg"),
-    include_bytes!("../../media/cs2-step-11.ogg"),
-    include_bytes!("../../media/cs2-step-12.ogg"),
-    include_bytes!("../../media/cs2-step-13.ogg"),
-    include_bytes!("../../media/cs2-step-14.ogg"),
-    include_bytes!("../../media/cs2-step-15.ogg"),
-    include_bytes!("../../media/cs2-step-16.ogg"),
-    include_bytes!("../../media/cs2-step-17.ogg"),
+/// Single steps from Counter-Strike 2 grouped by surface, see `THIRD_PARTY_NOTICES.md`.
+const FOOTSTEPS: &[&[&[u8]]] = &[
+    &[
+        include_bytes!("../../media/cs2-step-01.ogg"),
+        include_bytes!("../../media/cs2-step-02.ogg"),
+        include_bytes!("../../media/cs2-step-03.ogg"),
+        include_bytes!("../../media/cs2-step-04.ogg"),
+        include_bytes!("../../media/cs2-step-05.ogg"),
+        include_bytes!("../../media/cs2-step-06.ogg"),
+        include_bytes!("../../media/cs2-step-07.ogg"),
+        include_bytes!("../../media/cs2-step-08.ogg"),
+        include_bytes!("../../media/cs2-step-09.ogg"),
+        include_bytes!("../../media/cs2-step-10.ogg"),
+        include_bytes!("../../media/cs2-step-11.ogg"),
+        include_bytes!("../../media/cs2-step-12.ogg"),
+        include_bytes!("../../media/cs2-step-13.ogg"),
+        include_bytes!("../../media/cs2-step-14.ogg"),
+        include_bytes!("../../media/cs2-step-15.ogg"),
+        include_bytes!("../../media/cs2-step-16.ogg"),
+        include_bytes!("../../media/cs2-step-17.ogg"),
+    ],
+    &[
+        include_bytes!("../../media/cs2-metal-01.ogg"),
+        include_bytes!("../../media/cs2-metal-02.ogg"),
+        include_bytes!("../../media/cs2-metal-03.ogg"),
+        include_bytes!("../../media/cs2-metal-04.ogg"),
+        include_bytes!("../../media/cs2-metal-05.ogg"),
+        include_bytes!("../../media/cs2-metal-06.ogg"),
+        include_bytes!("../../media/cs2-metal-07.ogg"),
+        include_bytes!("../../media/cs2-metal-08.ogg"),
+    ],
+    &[
+        include_bytes!("../../media/cs2-wood-01.ogg"),
+        include_bytes!("../../media/cs2-wood-02.ogg"),
+        include_bytes!("../../media/cs2-wood-03.ogg"),
+        include_bytes!("../../media/cs2-wood-04.ogg"),
+        include_bytes!("../../media/cs2-wood-05.ogg"),
+        include_bytes!("../../media/cs2-wood-06.ogg"),
+        include_bytes!("../../media/cs2-wood-07.ogg"),
+        include_bytes!("../../media/cs2-wood-08.ogg"),
+    ],
+    &[
+        include_bytes!("../../media/cs2-gravel-01.ogg"),
+        include_bytes!("../../media/cs2-gravel-02.ogg"),
+        include_bytes!("../../media/cs2-gravel-03.ogg"),
+        include_bytes!("../../media/cs2-gravel-04.ogg"),
+        include_bytes!("../../media/cs2-gravel-05.ogg"),
+        include_bytes!("../../media/cs2-gravel-06.ogg"),
+        include_bytes!("../../media/cs2-gravel-07.ogg"),
+        include_bytes!("../../media/cs2-gravel-08.ogg"),
+    ],
 ];
 /// Longer than the longest setting; the effect stops the sound itself.
 const FOOTSTEPS_SECONDS: f32 = 21.0;
@@ -189,15 +222,28 @@ struct DecodedFrame {
     delay_ms: u32,
 }
 
+/// Pictures of an animation. The first one is there from the start, the others follow while it
+/// is already on the screen.
+type Frames = Arc<Mutex<Vec<Arc<DecodedFrame>>>>;
+
+fn frame_at(frames: &Frames, index: usize) -> Option<Arc<DecodedFrame>> {
+    let frames = frames.lock().unwrap_or_else(|e| e.into_inner());
+    frames.get(index).cloned()
+}
+
+fn as_frames(frames: Vec<DecodedFrame>) -> Frames {
+    Arc::new(Mutex::new(frames.into_iter().map(Arc::new).collect()))
+}
+
 enum OverlayContent {
     Flash,
     ScreamerFallback,
     ScreamerFrames {
-        frames: Vec<DecodedFrame>,
+        frames: Frames,
         current: usize,
     },
     Ad {
-        frames: Vec<DecodedFrame>,
+        frames: Frames,
         current: usize,
         remaining: Arc<AtomicU32>,
     },
@@ -247,62 +293,104 @@ fn rgba_to_cover_bgra(img: &RgbaImage, target_w: u32, target_h: u32) -> DecodedF
     }
 }
 
-fn decode_screamer_frames(path: &Path, target_w: u32, target_h: u32) -> Option<Vec<DecodedFrame>> {
-    let shrink = (f64::from(MAX_ANIM_WIDTH) / f64::from(target_w))
-        .min(f64::from(MAX_ANIM_HEIGHT) / f64::from(target_h))
-        .min(1.0);
-    let anim_w = (f64::from(target_w) * shrink) as u32;
-    let anim_h = (f64::from(target_h) * shrink) as u32;
-
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-
-    if ext == "gif" {
-        if let Ok(file) = File::open(path) {
-            if let Ok(decoder) = GifDecoder::new(BufReader::new(file)) {
-                let mut frames = Vec::new();
-                for frame in decoder.into_frames().take(MAX_ANIM_FRAMES).flatten() {
-                    let (num, den) = frame.delay().numer_denom_ms();
-                    let delay = num.checked_div(den).unwrap_or(80).clamp(20, 2000);
-                    let rgba = frame.into_buffer();
-                    let mut converted = rgba_to_cover_bgra(&rgba, anim_w, anim_h);
-                    converted.delay_ms = delay;
-                    frames.push(converted);
-                }
-                if !frames.is_empty() {
-                    return Some(frames);
-                }
+/// Cuts a small animation frame to the shape of the screen. Windows enlarges it while drawing,
+/// which costs far less time than doing it here.
+fn animation_frame(img: &RgbaImage, delay_ms: u32, screen_w: u32, screen_h: u32) -> DecodedFrame {
+    let (w, h) = (u64::from(img.width()), u64::from(img.height()));
+    let (sw, sh) = (u64::from(screen_w.max(1)), u64::from(screen_h.max(1)));
+    let crop_w = w.min(h * sw / sh).max(1) as u32;
+    let crop_h = h.min(w * sh / sw).max(1) as u32;
+    let mut frame = if crop_w > MAX_ANIM_WIDTH || crop_h > MAX_ANIM_HEIGHT {
+        let shrink = (f64::from(MAX_ANIM_WIDTH) / f64::from(crop_w))
+            .min(f64::from(MAX_ANIM_HEIGHT) / f64::from(crop_h));
+        rgba_to_cover_bgra(
+            img,
+            (f64::from(crop_w) * shrink) as u32,
+            (f64::from(crop_h) * shrink) as u32,
+        )
+    } else {
+        let left = (img.width() - crop_w) as usize / 2 * 4;
+        let top = (img.height() - crop_h) as usize / 2;
+        let mut bgra = Vec::with_capacity(crop_w as usize * crop_h as usize * 4);
+        for row in img
+            .as_raw()
+            .chunks_exact(img.width() as usize * 4)
+            .skip(top)
+            .take(crop_h as usize)
+        {
+            for px in row[left..left + crop_w as usize * 4].as_chunks::<4>().0 {
+                bgra.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
             }
         }
-    }
-
-    if ext == "webp" {
-        if let Ok(file) = File::open(path) {
-            if let Ok(decoder) = WebPDecoder::new(BufReader::new(file)) {
-                if decoder.has_animation() {
-                    let mut frames = Vec::new();
-                    for frame in decoder.into_frames().take(MAX_ANIM_FRAMES).flatten() {
-                        let (num, den) = frame.delay().numer_denom_ms();
-                        let delay = num.checked_div(den).unwrap_or(80).clamp(20, 2000);
-                        let rgba = frame.into_buffer();
-                        let mut converted = rgba_to_cover_bgra(&rgba, anim_w, anim_h);
-                        converted.delay_ms = delay;
-                        frames.push(converted);
-                    }
-                    if !frames.is_empty() {
-                        return Some(frames);
-                    }
-                }
-            }
+        DecodedFrame {
+            width: crop_w as i32,
+            height: crop_h as i32,
+            bgra,
+            delay_ms,
         }
-    }
+    };
+    frame.delay_ms = delay_ms;
+    frame
+}
 
+/// The frames of an animated GIF or WebP, decoded one by one. `None` for a still picture.
+fn open_animation(path: &Path) -> Option<image::Frames<'static>> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    let file = BufReader::new(File::open(path).ok()?);
+    match ext.as_str() {
+        "gif" => Some(GifDecoder::new(file).ok()?.into_frames()),
+        "webp" => {
+            let decoder = WebPDecoder::new(file).ok()?;
+            decoder.has_animation().then(|| decoder.into_frames())
+        }
+        _ => None,
+    }
+}
+
+/// Returns as soon as the first picture is ready.
+fn load_frames(
+    path: &Path,
+    screen_w: u32,
+    screen_h: u32,
+    stop_flag: &Arc<AtomicBool>,
+) -> Option<Frames> {
+    let frames = Frames::default();
+    let (first_tx, first_rx) = std::sync::mpsc::channel::<()>();
+    let (file, output, stop) = (
+        path.to_path_buf(),
+        Arc::clone(&frames),
+        Arc::clone(stop_flag),
+    );
+    let decoder = std::thread::Builder::new()
+        .name("chaos-frames".to_string())
+        .spawn(move || {
+            // Leaving early drops the sender, which ends the wait below.
+            let Some(animation) = open_animation(&file) else {
+                return;
+            };
+            for frame in animation.take(MAX_ANIM_FRAMES).map_while(Result::ok) {
+                if stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                let (num, den) = frame.delay().numer_denom_ms();
+                let delay = num.checked_div(den).unwrap_or(80).clamp(20, 2000);
+                let picture = animation_frame(&frame.into_buffer(), delay, screen_w, screen_h);
+                output
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(Arc::new(picture));
+                let _ = first_tx.send(());
+            }
+        });
+    if decoder.is_ok() && first_rx.recv().is_ok() {
+        return Some(frames);
+    }
     let dynamic: DynamicImage = image::open(path).ok()?;
-    let rgba = dynamic.to_rgba8();
-    Some(vec![rgba_to_cover_bgra(&rgba, target_w, target_h)])
+    Some(as_frames(vec![rgba_to_cover_bgra(
+        &dynamic.to_rgba8(),
+        screen_w,
+        screen_h,
+    )]))
 }
 
 fn draw_frame(hdc: HDC, frame: &DecodedFrame, rect: &RECT) {
@@ -604,8 +692,8 @@ unsafe extern "system" fn overlay_wnd_proc(
                         }
                     }
                     OverlayContent::ScreamerFrames { frames, current } => {
-                        if let Some(frame) = frames.get(*current) {
-                            draw_frame(hdc, frame, &rect);
+                        if let Some(frame) = frame_at(frames, *current) {
+                            draw_frame(hdc, &frame, &rect);
                         }
                     }
                     OverlayContent::Ad {
@@ -616,8 +704,8 @@ unsafe extern "system" fn overlay_wnd_proc(
                         let bar = (rect.bottom - rect.top) / 8;
                         let mut picture = rect;
                         picture.bottom -= bar;
-                        if let Some(frame) = frames.get(*current) {
-                            draw_frame(hdc, frame, &picture);
+                        if let Some(frame) = frame_at(frames, *current) {
+                            draw_frame(hdc, &frame, &picture);
                         }
                         let mut strip = rect;
                         strip.top = picture.bottom;
@@ -642,9 +730,11 @@ unsafe extern "system" fn overlay_wnd_proc(
                     frames, current, ..
                 } = content
                 {
-                    if frames.len() > 1 {
-                        *current = (*current + 1) % frames.len();
-                        let delay = frames[*current].delay_ms;
+                    let next = frame_at(frames, *current + 1)
+                        .map(|frame| (*current + 1, frame.delay_ms))
+                        .or_else(|| frame_at(frames, 0).map(|frame| (0, frame.delay_ms)));
+                    if let Some((index, delay)) = next {
+                        *current = index;
                         // SAFETY: Updates timer delay and schedules repaint on this window.
                         unsafe {
                             SetTimer(hwnd, ANIMATION_TIMER_ID, delay, None);
@@ -843,8 +933,8 @@ fn spawn_overlay_window(
                 if let OverlayContent::ScreamerFrames { frames, .. }
                 | OverlayContent::Ad { frames, .. } = &(*raw_content).content
                 {
-                    if frames.len() > 1 {
-                        SetTimer(hwnd, ANIMATION_TIMER_ID, frames[0].delay_ms, None);
+                    if let Some(first) = frame_at(frames, 0) {
+                        SetTimer(hwnd, ANIMATION_TIMER_ID, first.delay_ms, None);
                     }
                 }
                 if solid {
@@ -928,17 +1018,13 @@ pub fn show_screamer_overlay(
     image_path: Option<PathBuf>,
     sound_path: Option<PathBuf>,
 ) -> Result<Box<dyn OverlayHandle>, String> {
+    let stop_flag = Arc::new(AtomicBool::new(false));
     let stage = Stage::prepare();
     let rect = stage.screen;
     let w = (rect.right - rect.left).max(1) as u32;
     let h = (rect.bottom - rect.top).max(1) as u32;
 
-    let content = match image_path.and_then(|p| decode_screamer_frames(&p, w, h)) {
-        Some(frames) => OverlayContent::ScreamerFrames { frames, current: 0 },
-        None => OverlayContent::ScreamerFallback,
-    };
-
-    let stop_flag = Arc::new(AtomicBool::new(false));
+    // The sound gets ready on its own thread while the first picture is decoded here.
     let audio_stop = Arc::clone(&stop_flag);
     let audio = std::thread::Builder::new()
         .name("chaos-screamer-audio".to_string())
@@ -962,7 +1048,15 @@ pub fn show_screamer_overlay(
         })
         .ok();
 
-    spawn_overlay_window(content, stage, rect, stop_flag, audio)
+    let content = match image_path.and_then(|p| load_frames(&p, w, h, &stop_flag)) {
+        Some(frames) => OverlayContent::ScreamerFrames { frames, current: 0 },
+        None => OverlayContent::ScreamerFallback,
+    };
+    let shown = spawn_overlay_window(content, stage, rect, Arc::clone(&stop_flag), audio);
+    if shown.is_err() {
+        stop_flag.store(true, Ordering::SeqCst);
+    }
+    shown
 }
 
 /// A banner in the middle of the game's monitor. The game stays visible around it.
@@ -989,10 +1083,11 @@ pub fn show_ad_overlay(
         bottom: top + height,
     };
 
-    let own = image_path.and_then(|p| decode_screamer_frames(&p, width as u32, picture_h as u32));
+    let stop_flag = Arc::new(AtomicBool::new(false));
+    let own = image_path.and_then(|p| load_frames(&p, width as u32, picture_h as u32, &stop_flag));
     let is_own = own.is_some();
     let frames = own.unwrap_or_else(|| {
-        AD_PICTURES
+        let pictures = AD_PICTURES
             .iter()
             .filter_map(|png| image::load_from_memory(png).ok())
             .map(|picture| {
@@ -1001,10 +1096,10 @@ pub fn show_ad_overlay(
                 frame.delay_ms = AD_BLINK_MS;
                 frame
             })
-            .collect()
+            .collect();
+        as_frames(pictures)
     });
 
-    let stop_flag = Arc::new(AtomicBool::new(false));
     let audio_stop = Arc::clone(&stop_flag);
     let audio = std::thread::Builder::new()
         .name("chaos-ad-audio".to_string())
@@ -1071,17 +1166,25 @@ impl Drop for SoundHandle {
 
 /// Somebody walks up from behind.
 pub fn play_footsteps(seed: u64) -> Result<Box<dyn OverlayHandle>, String> {
+    static DECODED: std::sync::OnceLock<Vec<Vec<Vec<f32>>>> = std::sync::OnceLock::new();
     let stop_flag = Arc::new(AtomicBool::new(false));
     let stop = Arc::clone(&stop_flag);
     let thread = std::thread::Builder::new()
         .name("chaos-footsteps".to_string())
         .spawn(move || {
-            let steps: Vec<Vec<f32>> = FOOTSTEPS
-                .iter()
-                .filter_map(|ogg| Decoder::new(Cursor::new(*ogg)).ok())
-                .map(|step| step.convert_samples::<f32>().collect())
-                .collect();
-            let mixed = mix_footsteps(&steps, FOOTSTEPS_SECONDS, seed);
+            let surfaces = DECODED.get_or_init(|| {
+                FOOTSTEPS
+                    .iter()
+                    .map(|surface| {
+                        surface
+                            .iter()
+                            .filter_map(|ogg| Decoder::new(Cursor::new(*ogg)).ok())
+                            .map(|step| step.convert_samples::<f32>().collect())
+                            .collect()
+                    })
+                    .collect()
+            });
+            let mixed = mix_footsteps(surfaces, FOOTSTEPS_SECONDS, seed);
             play_source_until_stopped(SamplesBuffer::new(2, FOOTSTEP_RATE, mixed), &stop);
         })
         .map_err(|e| format!("Failed to spawn footsteps thread: {e}"))?;
@@ -1112,7 +1215,7 @@ fn play_source_until_stopped<S: Source<Item = f32> + Send + 'static>(
     source: S,
     stop_flag: &AtomicBool,
 ) -> bool {
-    let Ok((_stream, stream_handle)) = OutputStream::try_default() else {
+    let Some((stream_handle, _in_use)) = audio::output() else {
         // Headless machines / VMs without an audio device must not fail the effect.
         return true;
     };

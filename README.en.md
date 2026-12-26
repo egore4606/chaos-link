@@ -25,7 +25,7 @@ Too much fun? `Ctrl+Shift+F12` releases every key, clears the screen and pauses 
 | Group | Effects |
 | --- | --- |
 | Movement | Jump, crouch, block WASD, drunk legs |
-| Weapon | Reload, pull out the knife, drop the weapon, hold left click, grenade at your feet |
+| Weapon | Reload, silent reload, pull out the knife, pull out the pistol, drop the weapon, random buy, hold left click, spam left click, spam right click, grenade at your feet |
 | Screen and pranks | Jerk the aim, white flash, jumpscare, ad, cockroach, keyhole, message, footsteps behind you |
 
 Seven jumpscares are included, your own pictures and sounds go into a folder. To pause the room and block friends without leaving the game, press “Control from your phone” and scan the code.

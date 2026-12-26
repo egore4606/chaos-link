@@ -48,6 +48,9 @@ impl InputBackend for NoopBackend {
     fn set_all_input_blocked(&self, _blocked: bool) -> Result<(), String> {
         Ok(())
     }
+    fn set_weapon_locked(&self, _locked: bool) -> Result<(), String> {
+        Ok(())
+    }
     fn repeat_key(&self, _key: KeyCode) -> Result<(), String> {
         Ok(())
     }
@@ -175,6 +178,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let engine = Arc::new(EffectEngine::with_timings(
         Arc::new(NoopBackend),
         EffectTimings {
+            switch_ms: 5,
+            click_ms: 5,
+            menu_ms: 5,
             tap_hold_ms: 5,
             knife_hold_ms: 10,
             min_timed_ms: 20,

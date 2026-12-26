@@ -15,6 +15,7 @@ import type {
 } from './types'
 
 const GRENADE: GrenadeTimings = { keyMs: 50, drawMs: 1800, lookMs: 140, crouchMs: 150, aimMs: 2000, throwMs: 140, standMs: 150, releaseMs: 1850 }
+const ALL_BUY_ITEMS = [11, 12, 13, 14, 21, 22, 23, 24, 25, 31, 32, 33, 34, 35, 41, 42, 43, 44, 45, 51, 52, 53, 54, 55]
 
 const MOCK_BETA: UpdateInfo = {
   version: '9.1.0-beta.1',
@@ -44,7 +45,7 @@ const DEFAULT_EFFECTS_META: Array<{
   { id: 'drop_weapon', defaultLabel: 'Выбросить оружие', category: 'Быстрые действия', icon: 'trash-2', cooldown: 45, duration: 0, supportsDuration: false, minDuration: 0, maxDuration: 0 },
   { id: 'mouse_jerk', defaultLabel: 'Срыв прицела', category: 'Управление', icon: 'crosshair', cooldown: 45, duration: 0, supportsDuration: false, minDuration: 0, maxDuration: 0 },
   { id: 'hold_ctrl', defaultLabel: 'Присесть', category: 'Управление', icon: 'square-chevron-down', cooldown: 60, duration: 10, supportsDuration: true, minDuration: 1, maxDuration: 60 },
-  { id: 'block_wasd', defaultLabel: 'Заблокировать WASD', category: 'Управление', icon: 'keyboard', cooldown: 75, duration: 10, supportsDuration: true, minDuration: 1, maxDuration: 60 },
+  { id: 'block_wasd', defaultLabel: 'Заблокировать WASD', category: 'Управление', icon: 'keyboard', cooldown: 75, duration: 4, supportsDuration: true, minDuration: 1, maxDuration: 60 },
   { id: 'block_lmb', defaultLabel: 'Зажать ЛКМ', category: 'Управление', icon: 'mouse-pointer-2', cooldown: 75, duration: 10, supportsDuration: true, minDuration: 1, maxDuration: 60 },
   { id: 'grenade_feet', defaultLabel: 'Граната под себя', category: 'Управление', icon: 'bomb', cooldown: 90, duration: 6, supportsDuration: false, minDuration: 6, maxDuration: 6 },
   { id: 'flash', defaultLabel: 'Белая вспышка', category: 'Экран и звук', icon: 'sun', cooldown: 45, duration: 3, supportsDuration: true, minDuration: 1, maxDuration: 30 },
@@ -55,6 +56,11 @@ const DEFAULT_EFFECTS_META: Array<{
   { id: 'keyhole', defaultLabel: 'Замочная скважина', category: 'Экран и звук', icon: 'key-round', cooldown: 75, duration: 8, supportsDuration: true, minDuration: 2, maxDuration: 30 },
   { id: 'footsteps', defaultLabel: 'Шаги за спиной', category: 'Экран и звук', icon: 'footprints', cooldown: 60, duration: 7, supportsDuration: true, minDuration: 3, maxDuration: 20 },
   { id: 'message', defaultLabel: 'Послание', category: 'Экран и звук', icon: 'message-square', cooldown: 45, duration: 5, supportsDuration: true, minDuration: 2, maxDuration: 15 },
+  { id: 'pistol', defaultLabel: 'Достать пистолет', category: 'Быстрые действия', icon: 'pistol', cooldown: 30, duration: 0, supportsDuration: false, minDuration: 0, maxDuration: 0 },
+  { id: 'spam_lmb', defaultLabel: 'Спам ЛКМ', category: 'Управление', icon: 'mouse-pointer-click', cooldown: 45, duration: 2, supportsDuration: true, minDuration: 1, maxDuration: 15 },
+  { id: 'spam_rmb', defaultLabel: 'Спам ПКМ', category: 'Управление', icon: 'mouse-pointer-click', cooldown: 45, duration: 2, supportsDuration: true, minDuration: 1, maxDuration: 15 },
+  { id: 'silent_reload', defaultLabel: 'Тихая перезарядка', category: 'Быстрые действия', icon: 'volume-x', cooldown: 60, duration: 5, supportsDuration: true, minDuration: 2, maxDuration: 12 },
+  { id: 'random_buy', defaultLabel: 'Случайная закупка', category: 'Быстрые действия', icon: 'shopping-cart', cooldown: 60, duration: 0, supportsDuration: false, minDuration: 0, maxDuration: 0 },
 ]
 
 function buildDefaultEffectConfigs(): Record<EffectId, EffectConfig> {
@@ -92,7 +98,7 @@ function buildEffectViews(
 
 function defaultSettings(language: Language): AppSettings {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     language,
     consentAccepted: true,
     consentVersion: 1,
@@ -111,6 +117,7 @@ function defaultSettings(language: Language): AppSettings {
     legacyMigrationDone: true,
     starterScreamers: 1,
     grenadeTimings: { ...GRENADE },
+    buy: { count: 1, items: [...ALL_BUY_ITEMS] },
     effects: buildDefaultEffectConfigs(),
   }
 }
@@ -699,6 +706,13 @@ export function createMockApi(): AppApi {
         }
       }
       if (patch.grenadeTimings) state.settings.grenadeTimings = { ...GRENADE, ...patch.grenadeTimings }
+      if (patch.buy) {
+        const items = ALL_BUY_ITEMS.filter(item => patch.buy!.items.includes(item))
+        state.settings.buy = {
+          count: Math.max(1, Math.min(5, Math.round(patch.buy.count))),
+          items: items.length ? items : [...ALL_BUY_ITEMS],
+        }
+      }
       if (patch.screamerImagesDir !== undefined) {
         state.settings.screamerImagesDir = patch.screamerImagesDir
         state.screamerFolders.imagesDir = patch.screamerImagesDir

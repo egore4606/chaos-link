@@ -35,8 +35,8 @@ use uuid::Uuid;
 use crate::platform::{
     detect_elevated_foreground, detect_exclusive_fullscreen, detect_os_language,
     find_legacy_inno_install, launch_elevated_self, launch_installer, open_path_in_shell,
-    platform_protector, resolve_storage_paths, run_legacy_uninstaller, set_autostart, HookService,
-    PlatformInputBackend,
+    platform_protector, resolve_storage_paths, run_legacy_uninstaller, set_autostart, warm_up,
+    HookService, PlatformInputBackend,
 };
 use crate::screamers::install_starter_screamers;
 use crate::tray::{refresh_tray_menu, MAIN_WINDOW_LABEL};
@@ -168,6 +168,7 @@ impl AppController {
         PlatformInputBackend::install_panic_release_hook();
         let engine = Arc::new(EffectEngine::new(backend).with_ads_dir(paths.ads_dir()));
         engine.set_grenade_timings(loaded.settings.grenade_timings);
+        engine.set_buy_settings(loaded.settings.buy.clone());
 
         // Inspect legacy Inno Setup installation if migration has not already completed.
         let (legacy_inspection, legacy_migration) = if !loaded.settings.legacy_migration_done {
@@ -376,6 +377,9 @@ impl AppController {
                 };
                 if ctrl.is_quitting() {
                     break;
+                }
+                if ctrl.coordinator.controller_count() > 0 {
+                    warm_up();
                 }
                 let next = detect_elevated_foreground();
                 let fullscreen = detect_exclusive_fullscreen();
@@ -953,6 +957,9 @@ impl AppController {
             if let Some(timings) = patch.grenade_timings {
                 d.settings.grenade_timings = timings;
             }
+            if let Some(buy) = patch.buy {
+                d.settings.buy = buy;
+            }
             d.settings.sanitize();
             let (img_cnt, snd_cnt) = count_screamer_media(
                 &PathBuf::from(&d.settings.screamer_images_dir),
@@ -987,6 +994,8 @@ impl AppController {
                 );
             }
         }
+
+        self.engine.set_buy_settings(full_settings.buy.clone());
 
         save_settings(&self.paths, &full_settings).map_err(|e| e.to_string())?;
         self.emit_state();

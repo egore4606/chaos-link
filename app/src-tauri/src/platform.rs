@@ -1,5 +1,6 @@
 #[cfg(windows)]
 pub use crate::win32::{
+    audio::warm_up,
     dpapi::DpapiSecretProtector as PlatformSecretProtector,
     hooks::HookService,
     input::Win32InputBackend as PlatformInputBackend,
@@ -25,5 +26,6 @@ pub use crate::win32::stub::{
     find_legacy_inno_install, launch_elevated_self, launch_installer, open_path_in_shell,
     platform_protector, report_missing_webview, resolve_storage_paths, run_legacy_uninstaller,
     set_autostart, show_running_instance, signal_running_instance_to_quit_and_wait,
-    wait_for_pid_exit, HookService, ShutdownSignalGuard, StubInputBackend as PlatformInputBackend,
+    wait_for_pid_exit, warm_up, HookService, ShutdownSignalGuard,
+    StubInputBackend as PlatformInputBackend,
 };

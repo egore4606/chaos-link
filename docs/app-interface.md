@@ -57,7 +57,7 @@ All commands are invoked via `app/ui/src/api.ts`. Argument keys follow Tauri's c
 | `update_effect_config` | `{ effectId: EffectId, patch: EffectConfigPatch }` | `AppState` | Updates `enabled`, `cooldownSeconds` (`0..3600`), and/or `durationSeconds` (clamped to the effect's supported bounds) and persists settings. Disabled effects are removed from guest snapshots and rejected if triggered. |
 | `test_effect` | `{ effectId: EffectId }` | `AppState` | Starts a 3-second countdown (`pendingTest`), then executes the effect natively and records the outcome in the journal. Works even while the room is stopped. |
 | `cancel_test_effect` | — | `AppState` | Cancels an active 3-second effect test countdown before execution. |
-| `update_settings` | `{ patch: SettingsPatch }` | `AppState` | Updates any subset of `language`, `startWithWindows` (syncs HKCU `Run`), `autoStartRoom`, `closeToTray`, `emergencyHotkey` (validates and re-registers global Win32 hotkey), `checkUpdates`, `updateChannel` (`'stable' \| 'beta'`, clears the current offer), `screamerImagesDir`, `screamerSoundsDir`, `grenadeTimings` (the eight steps of `grenade_feet` in ms, 0 to 5000, always the whole set: a missing step gets its default). |
+| `update_settings` | `{ patch: SettingsPatch }` | `AppState` | Updates any subset of `language`, `startWithWindows` (syncs HKCU `Run`), `autoStartRoom`, `closeToTray`, `emergencyHotkey` (validates and re-registers global Win32 hotkey), `checkUpdates`, `updateChannel` (`'stable' \| 'beta'`, clears the current offer), `screamerImagesDir`, `screamerSoundsDir`, `grenadeTimings` (the eight steps of `grenade_feet` in ms, 0 to 5000, always the whole set: a missing step gets its default), `buy` (`{ count, items }`: 1..5 items per press and allowed CS2 buy-menu cells written as `column * 10 + row`; an empty list resets to all). |
 | `open_screamer_folder` | `{ kind: 'images' \| 'sounds' \| 'ads' }` | `void` | Creates the folder if missing and opens it in Windows Explorer. |
 | `choose_screamer_folder` | `{ kind: 'images' \| 'sounds' }` | `AppState \| null` | Opens a native folder picker dialog; saves and returns updated state or `null` if cancelled. |
 | `refresh_screamer_counts` | — | `AppState` | Rescans configured screamer folders and updates `screamerFolders.imageCount` and `soundCount`. |
@@ -83,7 +83,7 @@ Authoritative source: `app/ui/src/types.ts` (mirrors `app/core/src/models.rs` wi
 ### Core Enums & Unions
 
 - `Language`: `'ru' | 'en'`
-- `EffectId`: `'knife' | 'reload' | 'jump' | 'drop_weapon' | 'mouse_jerk' | 'hold_ctrl' | 'block_wasd' | 'block_lmb' | 'grenade_feet' | 'flash' | 'screamer' | 'fake_ad' | 'roach' | 'swap_wasd' | 'keyhole' | 'message' | 'footsteps'`
+- `EffectId`: `'knife' | 'reload' | 'jump' | 'drop_weapon' | 'mouse_jerk' | 'hold_ctrl' | 'block_wasd' | 'block_lmb' | 'grenade_feet' | 'flash' | 'screamer' | 'fake_ad' | 'roach' | 'swap_wasd' | 'keyhole' | 'message' | 'footsteps' | 'pistol' | 'spam_lmb' | 'spam_rmb' | 'silent_reload' | 'random_buy'`
 - `RoomStep`: `'starting_server' | 'starting_tunnel' | 'registering_room' | 'reconnecting_tunnel' | 're_registering_room'`
 - `RoomStatus`:
   - `{ kind: 'stopped' }`
@@ -105,7 +105,7 @@ export interface AppState {
   invitation: InvitationInfo          // invitationUrl, adminUrl, roomCode, localRoom, guestPassword, tunnelUrl
   guests: GuestInfo[]                 // id, name, joinedAt, lastActionAt, lastActionEffectId, blockedUntil, blockedPermanently, isAdmin (the host's phone)
   activeBlocks: BlockEntry[]          // id, name, hasAddressBlock, blockedUntil, blockedPermanently
-  effects: EffectView[]               // all 17 effects: config + supportsDuration/bounds + nextAvailableAt + activeUntil
+  effects: EffectView[]               // all 22 effects: config + supportsDuration/bounds + nextAvailableAt + activeUntil
   pendingTest: PendingTestInfo | null // { effectId, executeAt } during 3-second countdown
   journal: JournalEntry[]             // newest-first, up to 500 entries
   settings: AppSettings               // persisted non-secret settings
@@ -140,7 +140,7 @@ All timestamps (`serverTime`, `nextAvailableAt`, `activeUntil`, `blockedUntil`, 
 
 ## The host's phone
 
-The website opens a WebSocket with `role=admin` and authorizes with the host's own secret, never with the friends' password. Snapshots for this role carry an extra `admin` part: `effects` (all 17 with settings), `blocks`, `invitationUrl` and `warning` (`gameIsElevated`, `exclusiveFullscreen` or `null`). Friends never receive it.
+The website opens a WebSocket with `role=admin` and authorizes with the host's own secret, never with the friends' password. Snapshots for this role carry an extra `admin` part: `effects` (all 22 with settings), `blocks`, `invitationUrl` and `warning` (`gameIsElevated`, `exclusiveFullscreen` or `null`). Friends never receive it.
 
 Commands are `{ type: 'admin', action, … }`: `pause { paused }`, `stop`, `block { userId, seconds }`, `unblock { blockId }`, `effect { effectId, enabled?, cooldownSeconds?, durationSeconds? }`. From any other role they are refused with `admin_required`.
 
@@ -156,4 +156,4 @@ Nothing is downloaded before the host presses the button. Only `https://github.c
 
 ## Stable and beta releases
 
-A tag like `v1.1.0` becomes a normal release, a tag like `v1.1.0-beta.1` a GitHub prerelease. The version in `app/` must match the tag. Test builds are built on the owner's Windows machine and uploaded with `gh release create --prerelease`, so a tag with `-` does not start the release workflow. Installed copies on the stable channel never see prereleases. Settings written by a newer test build stay readable: unknown fields and effects are skipped.
+A tag like `v1.1.0` becomes a normal release, a tag like `v1.1.0-beta.1` a GitHub prerelease. The version in `app/` must match the tag. A test build comes out by itself: `.github/workflows/beta.yml` builds every push to `feat/new-effects` whose version has no release yet and publishes it with the text from `docs/beta-notes.md`. So raising the version in `app/` releases a beta, and a tag with `-` does not start the release workflow. Installed copies on the stable channel never see prereleases. Settings written by a newer test build stay readable: unknown fields and effects are skipped.

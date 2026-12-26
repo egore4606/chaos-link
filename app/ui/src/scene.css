@@ -1,6 +1,6 @@
 /* What each effect does to the picture */
-.world, .gun, .blade, .white, .ghost, .boom, .grenade, .caps, .roach, .advert, .keyhole, .note { transform-origin: 480px 345px }
-.advert text { font-family: var(--display) }
+.world, .gun, .blade, .sidearm, .white, .ghost, .boom, .grenade, .caps, .roach, .advert, .keyhole, .note, .buy-menu { transform-origin: 480px 345px }
+.advert text, .buy-menu text { font-family: var(--display) }
 .scene svg { filter: saturate(.7) brightness(.97) }
 .caps text { font: 400 34px var(--display); fill: var(--ink) }
 .hud rect { fill: var(--ink); opacity: .82 }
@@ -11,13 +11,19 @@
 .fx-jump .gun { animation: sag 1.100s ease-out }
 .fx-hold_ctrl .world { animation: crouch 2.500s ease-in-out }
 .fx-reload .gun { animation: reload 2.200s ease-in-out }
-.fx-knife .gun { transform: translate(300px, 420px); animation: none }
-.fx-knife .blade { animation: draw .35s ease-out }
+.fx-silent_reload .gun { animation: silent 2.500s ease-in-out }
+.fx-knife .gun, .fx-pistol .gun { transform: translate(300px, 420px); animation: none }
+.fx-knife .blade, .fx-pistol .sidearm { animation: draw .35s ease-out }
 .fx-drop_weapon .gun { animation: drop 2.500s ease-in }
 .fx-mouse_jerk .world { animation: jerk 2.400s cubic-bezier(.2, .9, .3, 1) }
 .fx-mouse_jerk .gun { animation: sag 1s ease-out }
-.fx-block_wasd .caps, .fx-block_lmb .caps { animation: pop .3s ease-out }
+.fx-block_wasd .caps, .fx-block_lmb .caps, .fx-spam_lmb .caps, .fx-spam_rmb .caps, .fx-silent_reload .caps { animation: pop .3s ease-out }
 .fx-block_lmb .gun { animation: kick .16s linear 14 }
+.fx-spam_lmb .gun { animation: kick .12s linear 18 }
+.fx-spam_rmb .gun { animation: rmb .26s ease-in-out 8 }
+.fx-spam_lmb .click, .fx-spam_rmb .click { animation: click .14s steps(2, end) 16 }
+.fx-random_buy .buy-menu { animation: ad 2.500s ease-in-out }
+.fx-random_buy .pick { animation: pick .45s ease-in-out 4 }
 .fx-grenade_feet .world { animation: lookdown 2.500s ease-in-out }
 .fx-grenade_feet .gun { transform: translate(300px, 420px); animation: none }
 .fx-grenade_feet .grenade { animation: toss 1.200s ease-in forwards }
@@ -45,10 +51,14 @@
 @keyframes sag { 35% { transform: translate(14px, 60px) } }
 @keyframes crouch { 14%, 86% { transform: translateY(-95px) scale(1.1) } }
 @keyframes reload { 22%, 72% { transform: translate(-30px, 130px) rotate(-16deg) } 45% { transform: translate(-30px, 150px) rotate(-13deg) } 55% { transform: translate(-30px, 118px) rotate(-17deg) } }
+@keyframes silent { 16%, 82% { transform: translate(-36px, 145px) rotate(-18deg) } }
 @keyframes draw { from { transform: translate(120px, 300px) } }
 @keyframes drop { 18% { transform: translate(-60px, 90px) rotate(-30deg) } 32%, 82% { transform: translate(-60px, 620px) rotate(-70deg) } }
 @keyframes jerk { 18%, 62% { transform: translate(330px, 560px) rotate(-7deg) } }
 @keyframes kick { 50% { transform: translate(9px, 11px) } }
+@keyframes rmb { 50% { transform: translate(-16px, -10px) scale(1.04) } }
+@keyframes click { 50% { opacity: .2 } }
+@keyframes pick { 50% { fill: #fff } }
 @keyframes pop { from { transform: scale(.6); opacity: 0 } }
 @keyframes lookdown { 14%, 88% { transform: translateY(-200px) } }
 @keyframes toss { from { transform: translate(200px, 260px) rotate(200deg) } 45% { transform: translate(0, -110px) rotate(60deg) } 75%, 98% { transform: none; opacity: 1 } to { opacity: 0 } }

@@ -37,7 +37,49 @@ function Details({ state, t, api, now, run, effect, hit }: Page & { effect: Effe
       : <button className="button main" onClick={() => void run(api.testEffect(id))}>{t.effects.test}</button>}
       <small>{t.effects.testHint}</small></div>
     {id === 'grenade_feet' && <Timings state={state} t={t} api={api} run={run}/>}
+    {id === 'random_buy' && <BuyPicker state={state} t={t} api={api} run={run}/>}
   </section>
+}
+
+const BUY_COLUMNS = [
+  [11, 12, 13, 14],
+  [21, 22, 23, 24, 25],
+  [31, 32, 33, 34, 35],
+  [41, 42, 43, 44, 45],
+  [51, 52, 53, 54, 55],
+] as const
+const ALL_BUY_ITEMS = BUY_COLUMNS.flat()
+
+/** Which cells of the CS2 buy menu `random_buy` may pick from, and how many per press. */
+function BuyPicker({ state, t, api, run }: Pick<Page, 'state' | 't' | 'api' | 'run'>) {
+  const buy = state.settings.buy
+  const picked = new Set(buy.items)
+  const save = (count: number, items: number[]) => void run(api.updateSettings({ buy: { count, items } }))
+  const toggle = (code: number) => {
+    if (picked.has(code)) {
+      if (picked.size <= 1) return
+      save(buy.count, buy.items.filter(item => item !== code))
+    } else {
+      save(buy.count, ALL_BUY_ITEMS.filter(item => item === code || picked.has(item)))
+    }
+  }
+  return <div className="buy">
+    <div className="row">
+      <span><b>{t.effects.buyTitle}</b><small>{picked.size === 1 ? t.effects.buyOne : t.effects.buySelected(picked.size, ALL_BUY_ITEMS.length)}</small></span>
+      <span><button type="button" className="chip" disabled={picked.size === ALL_BUY_ITEMS.length} onClick={() => save(buy.count, [...ALL_BUY_ITEMS])}>{t.effects.buyAll}</button></span>
+    </div>
+    <Stepper key="buy-count" t={t} title={t.effects.buyCount} unit="" min={1} max={5} step={1} value={buy.count} onChange={count => save(count, buy.items)}/>
+    <div className="buy-grid">{BUY_COLUMNS.map((codes, col) => <div key={col} className="buy-col">
+      <h3>{t.effects.buyColumns[col]}</h3>
+      {codes.map((code, row) => {
+        const on = picked.has(code)
+        const label = col === 0 ? t.effects.buyEquipment[row] : col === 4 ? t.effects.buyGrenades[row] : String(row + 1)
+        return <button key={code} type="button" aria-pressed={on} aria-label={col === 0 || col === 4 ? undefined : `${t.effects.buyColumns[col]} ${row + 1}`}
+          onClick={() => toggle(code)}>{label}</button>
+      })}
+    </div>)}</div>
+    <p className="hint">{t.effects.buyNote}</p>
+  </div>
 }
 
 const STEPS: Array<keyof GrenadeTimings> = ['keyMs', 'drawMs', 'lookMs', 'crouchMs', 'aimMs', 'throwMs', 'standMs', 'releaseMs']

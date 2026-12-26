@@ -35,6 +35,10 @@ export interface Dictionary {
     sounds(n: number): string; imagesNote: string; soundsNote: string; noMedia: string; openFolder: string; chooseFolder: string
     ownAd: string; ownAdNote: string
     timings: string; timingsNote(total: string): string; milliseconds: string; resetTimings: string; steps: Record<keyof GrenadeTimings, string>
+    buyTitle: string; buyCount: string; buyAll: string; buySelected(n: number, total: number): string; buyOne: string; buyNote: string
+    buyColumns: readonly [string, string, string, string, string]
+    buyEquipment: readonly [string, string, string, string]
+    buyGrenades: readonly [string, string, string, string, string]
   }
   journal: {
     title: string; note: string; clear: string; empty: string; you: string; test: string; hotkey: string; paused: string
@@ -161,8 +165,9 @@ export const en: Dictionary = {
   groups: { move: 'Movement', weapon: 'Weapon', screen: 'Screen and pranks' },
   effects: {
     names: {
-      jump: 'Jump', hold_ctrl: 'Crouch', block_wasd: 'Block WASD', reload: 'Reload', knife: 'Pull out the knife',
-      drop_weapon: 'Drop the weapon', block_lmb: 'Hold left click', grenade_feet: 'Grenade at your feet', mouse_jerk: 'Jerk the aim',
+      jump: 'Jump', hold_ctrl: 'Crouch', block_wasd: 'Block WASD', reload: 'Reload', silent_reload: 'Silent reload', knife: 'Pull out the knife',
+      pistol: 'Pull out the pistol', drop_weapon: 'Drop the weapon', random_buy: 'Random buy', block_lmb: 'Hold left click',
+      spam_lmb: 'Spam left click', spam_rmb: 'Spam right click', grenade_feet: 'Grenade at your feet', mouse_jerk: 'Jerk the aim',
       flash: 'White flash', screamer: 'Jumpscare', swap_wasd: 'Drunk legs', fake_ad: 'Junk ad', roach: 'Cockroach',
       keyhole: 'Keyhole', message: 'Message', footsteps: 'Footsteps behind you',
     },
@@ -171,9 +176,14 @@ export const en: Dictionary = {
       hold_ctrl: 'Ctrl is held down and you stay crouched. Your own Ctrl does nothing meanwhile.',
       block_wasd: 'No walking. Looking around in fear is allowed.',
       reload: 'Usually a second before you meet an enemy.',
+      silent_reload: 'Forces CS2’s slow silent reload: for several seconds you can neither shoot nor change weapons.',
       knife: 'Your weapon becomes a knife. Needs CS2 to be running.',
-      drop_weapon: 'It lands at your feet. Pick it up.',
+      pistol: 'Your weapon becomes a pistol. Needs CS2 to be running.',
+      drop_weapon: 'First takes your main weapon (or pistol if you have none) and drops it at your feet. Holding a knife no longer saves it.',
+      random_buy: 'Opens the buy menu and buys something random from what you allowed. Works only in the buy zone during buy time.',
       block_lmb: 'The left mouse button is held and will not let go.',
+      spam_lmb: 'The left mouse button clicks very fast by itself.',
+      spam_rmb: 'The right mouse button clicks very fast by itself.',
       grenade_feet: 'Takes a grenade, looks down and throws it. Keyboard and mouse are off until it explodes; only the emergency stop works.',
       mouse_jerk: 'The mouse yanks your view to the side.',
       flash: 'The whole screen turns white.',
@@ -183,7 +193,7 @@ export const en: Dictionary = {
       roach: 'Runs around the screen and gets in the way of your crosshair.',
       keyhole: 'The whole screen is black except around the crosshair.',
       message: 'A friend types a short text and it fills your screen.',
-      footsteps: 'Somebody walks up behind you. Nobody is there, it is only a sound.',
+      footsteps: 'Steps from behind, left or right, nearer and farther. Nobody is there, it is only a sound.',
     },
     off: 'Off',
     every: time => `Every ${time}`,
@@ -223,6 +233,15 @@ export const en: Dictionary = {
     },
     openFolder: 'Open',
     chooseFolder: 'Other folder',
+    buyTitle: 'What to buy',
+    buyCount: 'Items per press',
+    buyAll: 'All',
+    buySelected: (n, total) => n === total ? 'Anything from the buy menu' : `${n} of ${total} picked`,
+    buyOne: 'One item — bought every time',
+    buyNote: 'Pistols, mid-tier and rifles follow the numbers in your loadout. If only one item is left on, it will be bought every time.',
+    buyColumns: ['Equipment', 'Pistols', 'Mid-tier', 'Rifles', 'Grenades'],
+    buyEquipment: ['Armor', 'Armor & helm', 'Zeus', 'Defuse kit'],
+    buyGrenades: ['Flash', 'Smoke', 'HE', 'Molotov', 'Decoy'],
   },
 
   journal: {

@@ -48,6 +48,11 @@ pub(super) fn make_key_input(key: KeyCode, up: bool) -> INPUT {
     }
 }
 
+/// A mouse movement that carries our tag.
+pub(super) fn make_mouse_move(dx: i32, dy: i32) -> INPUT {
+    Win32InputBackend::make_mouse_input(dx, dy, MOUSEEVENTF_MOVE)
+}
+
 static PANIC_RELEASE_BACKEND: OnceLock<Arc<Win32InputBackend>> = OnceLock::new();
 
 /// Native Windows `InputBackend` using `SendInput` with hardware scan codes,
@@ -108,6 +113,41 @@ impl Win32InputBackend {
         Ok(())
     }
 
+    /// Lets go of the mouse buttons that the player holds and we do not.
+    fn release_player_buttons(&self) {
+        let pressed = self.pressed();
+        let mut inputs = Vec::new();
+        Self::player_buttons(&pressed, &mut inputs);
+        Self::send_all(&inputs);
+    }
+
+    fn player_buttons(pressed: &Pressed, inputs: &mut Vec<INPUT>) {
+        for (vk, flag, ours) in [
+            (VK_LBUTTON, MOUSEEVENTF_LEFTUP, pressed.left),
+            (VK_RBUTTON, MOUSEEVENTF_RIGHTUP, pressed.right),
+            (VK_MBUTTON, MOUSEEVENTF_MIDDLEUP, false),
+        ] {
+            // SAFETY: Reads the state of a mouse button.
+            if !ours && unsafe { GetAsyncKeyState(i32::from(vk)) } as u16 & 0x8000 != 0 {
+                inputs.push(Self::make_mouse_input(0, 0, flag));
+            }
+        }
+    }
+
+    fn send_all(inputs: &[INPUT]) {
+        if inputs.is_empty() {
+            return;
+        }
+        // SAFETY: `inputs` is a contiguous initialized slice of `INPUT` structs.
+        unsafe {
+            SendInput(
+                inputs.len() as u32,
+                inputs.as_ptr(),
+                size_of::<INPUT>() as i32,
+            );
+        }
+    }
+
     /// Sends "up" for every key and mouse button that is down and that we did not press.
     fn release_what_the_player_holds(&self) {
         let pressed = self.pressed();
@@ -139,26 +179,8 @@ impl Win32InputBackend {
             input.Anonymous.ki.dwFlags = KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP | extended;
             inputs.push(input);
         }
-        for (vk, flag, ours) in [
-            (VK_LBUTTON, MOUSEEVENTF_LEFTUP, pressed.left),
-            (VK_RBUTTON, MOUSEEVENTF_RIGHTUP, pressed.right),
-            (VK_MBUTTON, MOUSEEVENTF_MIDDLEUP, false),
-        ] {
-            // SAFETY: Reads the state of a mouse button.
-            if !ours && unsafe { GetAsyncKeyState(i32::from(vk)) } as u16 & 0x8000 != 0 {
-                inputs.push(Self::make_mouse_input(0, 0, flag));
-            }
-        }
-        if !inputs.is_empty() {
-            // SAFETY: `inputs` is a contiguous initialized slice of `INPUT` structs.
-            unsafe {
-                SendInput(
-                    inputs.len() as u32,
-                    inputs.as_ptr(),
-                    size_of::<INPUT>() as i32,
-                );
-            }
-        }
+        Self::player_buttons(&pressed, &mut inputs);
+        Self::send_all(&inputs);
     }
 
     fn make_mouse_input(dx: i32, dy: i32, flags: u32) -> INPUT {
@@ -246,11 +268,22 @@ impl InputBackend for Win32InputBackend {
         }
         self.hooks.set_all_input_blocked(blocked);
         if blocked {
-            // The hook sits on another thread; give it a moment before letting go of the keys,
-            // or a held key would press itself again.
-            std::thread::sleep(std::time::Duration::from_millis(15));
+            // The hooks sit on another thread. Letting go of the keys before they are in place
+            // would be useless: a held key presses itself again.
+            if !self.hooks.wait_for_input_block() {
+                return Err("Windows не дала заблокировать клавиши".to_string());
+            }
             self.release_what_the_player_holds();
         }
+        Ok(())
+    }
+
+    fn set_weapon_locked(&self, locked: bool) -> Result<(), String> {
+        if locked {
+            refuse_if_foreground_is_elevated()?;
+            self.release_player_buttons();
+        }
+        self.hooks.set_weapon_locked(locked);
         Ok(())
     }
 
@@ -345,17 +378,6 @@ impl InputBackend for Win32InputBackend {
         if pressed.right {
             inputs.push(Self::make_mouse_input(0, 0, MOUSEEVENTF_RIGHTUP));
         }
-        if inputs.is_empty() {
-            return;
-        }
-
-        // SAFETY: `inputs` is a contiguous initialized slice of `INPUT` structs.
-        unsafe {
-            SendInput(
-                inputs.len() as u32,
-                inputs.as_ptr(),
-                size_of::<INPUT>() as i32,
-            );
-        }
+        Self::send_all(&inputs);
     }
 }

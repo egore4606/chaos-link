@@ -21,6 +21,11 @@ export type EffectId =
   | 'keyhole'
   | 'footsteps'
   | 'message'
+  | 'pistol'
+  | 'spam_lmb'
+  | 'spam_rmb'
+  | 'silent_reload'
+  | 'random_buy'
 
 export interface EffectConfig {
   enabled: boolean
@@ -182,6 +187,12 @@ export interface GrenadeTimings {
   releaseMs: number
 }
 
+/** What `random_buy` may buy: cells of the buy menu written as column * 10 + row. */
+export interface BuySettings {
+  count: number
+  items: number[]
+}
+
 export interface AppSettings {
   schemaVersion: number
   language: Language
@@ -202,6 +213,7 @@ export interface AppSettings {
   legacyMigrationDone: boolean
   starterScreamers: number
   grenadeTimings: GrenadeTimings
+  buy: BuySettings
   effects: Record<EffectId, EffectConfig>
 }
 
@@ -247,6 +259,7 @@ export interface SettingsPatch {
   screamerSoundsDir?: string
   /** Always the whole set: a missing step gets its default, so {} resets all. */
   grenadeTimings?: Partial<GrenadeTimings>
+  buy?: BuySettings
 }
 
 export type ScreamerFolderKind = 'images' | 'sounds'

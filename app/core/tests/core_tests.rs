@@ -9,16 +9,16 @@ use chaos_link_core::directory::{
     DirectoryError, WithdrawOutcome,
 };
 use chaos_link_core::effects::{
-    all_effect_definitions, choose_screamer_media, clean_message, count_screamer_media,
-    mouse_jerk_delta, EffectEngine, EffectTimings, InputBackend, KeyCode, Message, MouseButton,
-    OverlayHandle, MESSAGE_MAX_CHARS,
+    all_effect_definitions, choose_purchases, choose_screamer_media, clean_message,
+    count_screamer_media, mouse_jerk_delta, EffectEngine, EffectTimings, InputBackend, KeyCode,
+    Message, MouseButton, OverlayHandle, MESSAGE_MAX_CHARS,
 };
 use chaos_link_core::guard::{ConnectionGuard, MessageBudget};
 use chaos_link_core::hotkey::{parse_hotkey, HotkeyError, HotkeyKey};
 use chaos_link_core::logging::{RotatingLogWriter, SecretRedactor};
 use chaos_link_core::migration::{apply_legacy_migration, inspect_legacy_install};
 use chaos_link_core::models::{
-    AppSettings, EffectConfig, EffectId, ElevatedStatus, GrenadeTimings, HotkeyStatus,
+    AppSettings, BuySettings, EffectConfig, EffectId, ElevatedStatus, GrenadeTimings, HotkeyStatus,
     JournalEntry, Language, RoomStatus, ScreamerFoldersInfo, UpdateChannel,
 };
 use chaos_link_core::room::{
@@ -69,6 +69,7 @@ enum FakeAction {
     Show(&'static str),
     Remaining(u32),
     LmbReleaseBlocked(bool),
+    WeaponLocked(bool),
     EnsureCs2,
     ShowFlash,
     CloseFlash,
@@ -88,6 +89,7 @@ struct FakeBackendState {
     open_overlays: usize,
     swapped: bool,
     space_watched: bool,
+    weapon_locked: bool,
     space_presses: u32,
 }
 
@@ -114,7 +116,7 @@ impl FakeInputBackend {
             !any_held_key && !any_held_mouse,
             s.blocked_mask,
             s.all_blocked,
-            s.lmb_release_blocked || s.swapped || s.space_watched,
+            s.lmb_release_blocked || s.swapped || s.space_watched || s.weapon_locked,
             s.open_overlays,
         )
     }
@@ -223,6 +225,13 @@ impl InputBackend for FakeInputBackend {
         let mut s = self.state.lock().unwrap();
         s.all_blocked = blocked;
         s.actions.push(FakeAction::AllBlocked(blocked));
+        Ok(())
+    }
+
+    fn set_weapon_locked(&self, locked: bool) -> Result<(), String> {
+        let mut s = self.state.lock().unwrap();
+        s.weapon_locked = locked;
+        s.actions.push(FakeAction::WeaponLocked(locked));
         Ok(())
     }
 
@@ -350,6 +359,9 @@ fn fast_timings() -> EffectTimings {
             release_ms: 50,
         },
         key_repeat_ms: 10,
+        switch_ms: 5,
+        click_ms: 5,
+        menu_ms: 5,
         ad_poll_ms: 2,
         watchdog_margin_ms: 500,
     }
@@ -410,7 +422,7 @@ fn room_cooldowns_pause_disabled_and_journal_limits() {
         43_000,
     );
     let ws = room.ws_snapshot(43_000);
-    assert_eq!(ws.effects.len(), 16);
+    assert_eq!(ws.effects.len(), 21);
     assert!(!ws.effects.iter().any(|e| e.id == EffectId::Screamer));
     assert_eq!(
         room.trigger_by_guest(&g1, "screamer", 43_100)
@@ -733,7 +745,7 @@ fn storage_corrupt_recovery_and_delete_all() {
     assert!(loaded.corrupt_files.is_empty());
     assert_eq!(loaded.settings.language, Language::Ru);
     assert!(!loaded.settings.consent_accepted);
-    assert_eq!(loaded.settings.effects.len(), 17);
+    assert_eq!(loaded.settings.effects.len(), 22);
     assert!(is_valid_directory_secret(&loaded.secrets.directory_secret));
 
     // Corrupt both files and reload -> both quarantined aside and replaced with defaults.
@@ -881,7 +893,7 @@ async fn all_effects_execute_and_release_cleanly() {
     assert_eq!(picked_img.unwrap().file_name().unwrap(), "spooky.webp");
     assert_eq!(picked_snd.unwrap().file_name().unwrap(), "spooky.ogg");
 
-    assert_eq!(all_effect_definitions().len(), 17);
+    assert_eq!(all_effect_definitions().len(), 22);
     let message = Message {
         text: "Привет".into(),
         author: "Егор".into(),
@@ -1110,7 +1122,7 @@ fn the_host_controls_the_room_from_a_phone() {
         last.unwrap()
     };
     let for_host = last(&mut rx_host);
-    assert_eq!(for_host["admin"]["effects"].as_array().unwrap().len(), 17);
+    assert_eq!(for_host["admin"]["effects"].as_array().unwrap().len(), 22);
     assert_eq!(
         for_host["admin"]["invitationUrl"],
         "https://chaos.example/join#x"
@@ -1749,7 +1761,7 @@ async fn live_ws_server_endpoints_security_and_protocol() {
     assert_eq!(snap["type"], "snapshot");
     assert_eq!(snap["roomCode"], "K7M2");
     assert_eq!(snap["agentConnected"], true);
-    assert_eq!(snap["effects"].as_array().unwrap().len(), 17);
+    assert_eq!(snap["effects"].as_array().unwrap().len(), 22);
 
     // Controller sending pause receives admin_required error
     ws.send(TungMessage::Text(
@@ -1885,7 +1897,7 @@ fn settings_from_another_version_keep_their_values() {
     assert_eq!(loaded.settings.language, Language::En);
     assert!(loaded.settings.consent_accepted);
     assert_eq!(loaded.settings.local_room, "ABCD");
-    assert_eq!(loaded.settings.effects.len(), 17);
+    assert_eq!(loaded.settings.effects.len(), 22);
     assert!(!loaded.settings.effects[&EffectId::Jump].enabled);
     assert_eq!(loaded.settings.emergency_hotkey, "Ctrl+Shift+F12");
     assert!(!loaded.settings.screamer_images_dir.is_empty());
@@ -1928,4 +1940,92 @@ fn a_closed_log_does_not_recreate_a_deleted_folder() {
     fs::remove_dir_all(&logs).unwrap();
     writer.log_line("INFO", "app", "after");
     assert!(!logs.exists());
+}
+
+/// The keys an effect presses, in order.
+async fn keys_of(effect: EffectId, buy: Option<BuySettings>) -> Vec<KeyCode> {
+    let backend = Arc::new(FakeInputBackend::new(true));
+    let engine = EffectEngine::with_timings(backend.clone(), fast_timings());
+    if let Some(buy) = buy {
+        engine.set_buy_settings(buy);
+    }
+    let nowhere = PathBuf::new();
+    let outcome = engine.execute(effect, 40, 7, &nowhere, &nowhere, 0).await;
+    assert_eq!(outcome.status, "executed", "{}", outcome.detail);
+    backend
+        .actions()
+        .into_iter()
+        .filter_map(|action| match action {
+            FakeAction::KeyDown(key) => Some(key),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn weapon_effects_press_the_right_keys() {
+    use KeyCode::{Num1, Num2, Num4, B, G, R};
+    assert_eq!(keys_of(EffectId::Pistol, None).await, [Num2]);
+    assert_eq!(keys_of(EffectId::DropWeapon, None).await, [Num2, Num1, G]);
+    assert_eq!(keys_of(EffectId::SilentReload, None).await, [R]);
+    let rifle = BuySettings {
+        count: 3,
+        items: vec![42],
+    };
+    assert_eq!(
+        keys_of(EffectId::RandomBuy, Some(rifle)).await,
+        [B, Num4, Num2, B]
+    );
+}
+
+#[tokio::test]
+async fn mouse_spam_clicks_many_times_and_lets_go() {
+    let backend = Arc::new(FakeInputBackend::new(true));
+    let engine = EffectEngine::with_timings(backend.clone(), fast_timings());
+    let nowhere = PathBuf::new();
+    engine
+        .execute(EffectId::SpamRmb, 100, 1, &nowhere, &nowhere, 0)
+        .await;
+    let actions = backend.actions();
+    let count = |wanted: FakeAction| actions.iter().filter(|a| **a == wanted).count();
+    let clicks = count(FakeAction::MouseDown(MouseButton::Right));
+    assert!(clicks >= 3, "only {clicks} clicks");
+    assert_eq!(clicks, count(FakeAction::MouseUp(MouseButton::Right)));
+}
+
+#[test]
+fn purchases_are_different_and_allowed() {
+    let buy = BuySettings {
+        count: 9,
+        items: vec![99, 11, 15, 53, 53, 21],
+    }
+    .sanitized();
+    assert_eq!(
+        (buy.count, buy.items.as_slice()),
+        (5, [11, 21, 53].as_slice())
+    );
+    let mut chosen = choose_purchases(&buy, 3);
+    chosen.sort_unstable();
+    assert_eq!(chosen, [11, 21, 53]);
+    let nothing = BuySettings {
+        count: 0,
+        items: vec![],
+    };
+    assert_eq!(nothing.sanitized(), BuySettings::default());
+}
+
+#[test]
+fn an_old_default_for_blocked_legs_becomes_shorter_once() {
+    let load = |version: u32, seconds: u32| {
+        let mut settings: AppSettings = serde_json::from_value(json!({
+            "schemaVersion": version,
+            "effects": {"block_wasd": {"enabled": true, "cooldownSeconds": 75, "durationSeconds": seconds}}
+        }))
+        .unwrap();
+        settings.sanitize();
+        settings.effects[&EffectId::BlockWasd].duration_seconds
+    };
+    assert_eq!(load(1, 10), 4);
+    assert_eq!(load(1, 20), 20);
+    assert_eq!(load(2, 10), 10);
 }

@@ -320,7 +320,7 @@ try {
   await joined(host)
   const guest = connect({ token: initialPassword, name: 'Гость 5', ip: '10.5.0.2' })
   await joined(guest)
-  assert.equal(lastSnap(host).admin.effects.length, 17)
+  assert.equal(lastSnap(host).admin.effects.length, 22)
   assert.equal(lastSnap(host).controllers.find(c => c.role === 'admin').name, 'Хозяин')
   assert.equal(lastSnap(guest).admin, undefined)
 

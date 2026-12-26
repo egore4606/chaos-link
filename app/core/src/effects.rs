@@ -1,4 +1,6 @@
+use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
+use rand::SeedableRng;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -7,7 +9,7 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tracing::warn;
 
-use crate::models::{EffectDefinition, EffectId, GrenadeTimings};
+use crate::models::{BuySettings, EffectDefinition, EffectId, GrenadeTimings};
 use crate::WATCHDOG_MARGIN_MS;
 
 /// Hardware keyboard keys used by Chaos Link effects, mapped to PC/AT Set 1 scan codes.
@@ -32,10 +34,11 @@ pub enum KeyCode {
     RShift = 15,
     LAlt = 16,
     Space = 17,
+    B = 18,
 }
 
 impl KeyCode {
-    pub const ALL: [KeyCode; 18] = [
+    pub const ALL: [KeyCode; 19] = [
         KeyCode::Num1,
         KeyCode::Num2,
         KeyCode::Num3,
@@ -54,6 +57,7 @@ impl KeyCode {
         KeyCode::RShift,
         KeyCode::LAlt,
         KeyCode::Space,
+        KeyCode::B,
     ];
 
     /// PC/AT Set 1 hardware scan code (layout-independent for DirectInput / Raw Input games).
@@ -77,6 +81,7 @@ impl KeyCode {
             KeyCode::RShift => 0x36,
             KeyCode::LAlt => 0x38,
             KeyCode::Space => 0x39,
+            KeyCode::B => 0x30,
         }
     }
 
@@ -100,6 +105,7 @@ impl KeyCode {
             0x36 => Some(KeyCode::RShift),
             0x38 => Some(KeyCode::LAlt),
             0x39 => Some(KeyCode::Space),
+            0x30 => Some(KeyCode::B),
             _ => None,
         }
     }
@@ -112,6 +118,17 @@ impl KeyCode {
             KeyCode::A => Some(KeyCode::D),
             KeyCode::D => Some(KeyCode::A),
             _ => None,
+        }
+    }
+
+    /// The digit key 1 to 5.
+    fn digit(number: u8) -> Self {
+        match number {
+            1 => KeyCode::Num1,
+            2 => KeyCode::Num2,
+            3 => KeyCode::Num3,
+            4 => KeyCode::Num4,
+            _ => KeyCode::Num5,
         }
     }
 
@@ -181,6 +198,9 @@ pub trait InputBackend: Send + Sync {
     /// Lets go of everything the player holds and ignores the keyboard and the mouse, except the
     /// emergency hotkey.
     fn set_all_input_blocked(&self, blocked: bool) -> Result<(), String>;
+    /// Lets go of the mouse buttons and ignores them and the wheel, so that the player can neither
+    /// shoot nor change the weapon. Moving the mouse still works.
+    fn set_weapon_locked(&self, locked: bool) -> Result<(), String>;
     /// Presses a held key again, the way a real keyboard does, in case the game missed it.
     fn repeat_key(&self, key: KeyCode) -> Result<(), String>;
     /// Makes W act as S and A as D, and the other way round, for keys the player presses.
@@ -287,7 +307,7 @@ pub fn all_effect_definitions() -> Vec<EffectDefinition> {
             category: "Управление".to_string(),
             icon: "keyboard".to_string(),
             default_cooldown_seconds: 75,
-            default_duration_seconds: 10,
+            default_duration_seconds: 4,
             supports_duration: true,
             min_duration_seconds: 1,
             max_duration_seconds: 60,
@@ -401,6 +421,61 @@ pub fn all_effect_definitions() -> Vec<EffectDefinition> {
             supports_duration: true,
             min_duration_seconds: 2,
             max_duration_seconds: 15,
+        },
+        EffectDefinition {
+            id: EffectId::Pistol,
+            default_label: "Достать пистолет".to_string(),
+            category: "Быстрые действия".to_string(),
+            icon: "pistol".to_string(),
+            default_cooldown_seconds: 30,
+            default_duration_seconds: 0,
+            supports_duration: false,
+            min_duration_seconds: 0,
+            max_duration_seconds: 0,
+        },
+        EffectDefinition {
+            id: EffectId::SpamLmb,
+            default_label: "Спам ЛКМ".to_string(),
+            category: "Управление".to_string(),
+            icon: "mouse-pointer-click".to_string(),
+            default_cooldown_seconds: 45,
+            default_duration_seconds: 2,
+            supports_duration: true,
+            min_duration_seconds: 1,
+            max_duration_seconds: 15,
+        },
+        EffectDefinition {
+            id: EffectId::SpamRmb,
+            default_label: "Спам ПКМ".to_string(),
+            category: "Управление".to_string(),
+            icon: "mouse-pointer-click".to_string(),
+            default_cooldown_seconds: 45,
+            default_duration_seconds: 2,
+            supports_duration: true,
+            min_duration_seconds: 1,
+            max_duration_seconds: 15,
+        },
+        EffectDefinition {
+            id: EffectId::SilentReload,
+            default_label: "Тихая перезарядка".to_string(),
+            category: "Быстрые действия".to_string(),
+            icon: "volume-x".to_string(),
+            default_cooldown_seconds: 60,
+            default_duration_seconds: 5,
+            supports_duration: true,
+            min_duration_seconds: 2,
+            max_duration_seconds: 12,
+        },
+        EffectDefinition {
+            id: EffectId::RandomBuy,
+            default_label: "Случайная закупка".to_string(),
+            category: "Быстрые действия".to_string(),
+            icon: "shopping-cart".to_string(),
+            default_cooldown_seconds: 60,
+            default_duration_seconds: 0,
+            supports_duration: false,
+            min_duration_seconds: 0,
+            max_duration_seconds: 0,
         },
     ]
 }
@@ -516,6 +591,15 @@ pub fn choose_screamer_media(
     (chosen_image, chosen_sound)
 }
 
+/// Chooses different items for one press of `random_buy`.
+pub fn choose_purchases(buy: &BuySettings, seed: i32) -> Vec<u8> {
+    let mut rng = StdRng::seed_from_u64(u64::from(seed.unsigned_abs()));
+    buy.items
+        .choose_multiple(&mut rng, buy.count as usize)
+        .copied()
+        .collect()
+}
+
 #[derive(Debug, Default)]
 struct ActiveHolds {
     key_blocks: HashMap<KeyCode, u32>,
@@ -525,6 +609,7 @@ struct ActiveHolds {
     movement_swaps: u32,
     input_blocks: u32,
     space_watches: u32,
+    weapon_locks: u32,
 }
 
 impl ActiveHolds {
@@ -547,9 +632,28 @@ pub struct EffectTimings {
     pub min_timed_ms: u64,
     pub grenade: GrenadeTimings,
     pub key_repeat_ms: u64,
+    /// Between "take the main weapon" and "drop it".
+    pub switch_ms: u64,
+    /// One click of the mouse spam: this long down and this long up.
+    pub click_ms: u64,
+    /// How long the game gets to open the buy menu or to go one level deeper.
+    pub menu_ms: u64,
     pub ad_poll_ms: u64,
     pub watchdog_margin_ms: u64,
 }
+
+/// Keys that change, drop or reload the weapon, and the buy menu.
+const WEAPON_KEYS: [KeyCode; 9] = [
+    KeyCode::Num1,
+    KeyCode::Num2,
+    KeyCode::Num3,
+    KeyCode::Num4,
+    KeyCode::Num5,
+    KeyCode::Q,
+    KeyCode::G,
+    KeyCode::R,
+    KeyCode::B,
+];
 
 /// Presses of Space that close the ad early.
 pub const AD_CLOSE_PRESSES: u32 = 5;
@@ -562,6 +666,9 @@ impl Default for EffectTimings {
             min_timed_ms: 1_000,
             grenade: GrenadeTimings::default(),
             key_repeat_ms: 300,
+            switch_ms: 120,
+            click_ms: 35,
+            menu_ms: 130,
             ad_poll_ms: 40,
             watchdog_margin_ms: WATCHDOG_MARGIN_MS,
         }
@@ -584,6 +691,7 @@ pub struct EffectEngine {
     cancel_notify: Arc<Notify>,
     timings: EffectTimings,
     grenade: Mutex<GrenadeTimings>,
+    buy: Mutex<BuySettings>,
     ads_dir: PathBuf,
 }
 
@@ -599,6 +707,7 @@ impl EffectEngine {
             cancel_epoch: Arc::new(AtomicU64::new(0)),
             cancel_notify: Arc::new(Notify::new()),
             grenade: Mutex::new(timings.grenade),
+            buy: Mutex::default(),
             timings,
             ads_dir: PathBuf::new(),
         }
@@ -613,6 +722,15 @@ impl EffectEngine {
     /// Counts from the next grenade on.
     pub fn set_grenade_timings(&self, timings: GrenadeTimings) {
         *self.lock_grenade() = timings;
+    }
+
+    /// Counts from the next purchase on.
+    pub fn set_buy_settings(&self, buy: BuySettings) {
+        *self.lock_buy() = buy;
+    }
+
+    fn lock_buy(&self) -> std::sync::MutexGuard<'_, BuySettings> {
+        self.buy.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn lock_grenade(&self) -> std::sync::MutexGuard<'_, GrenadeTimings> {
@@ -642,6 +760,7 @@ impl EffectEngine {
             holds.movement_swaps = 0;
             holds.input_blocks = 0;
             holds.space_watches = 0;
+            holds.weapon_locks = 0;
         }
         self.backend.release_all();
     }
@@ -748,6 +867,9 @@ impl EffectEngine {
             | EffectId::FakeAd
             | EffectId::Keyhole
             | EffectId::Footsteps
+            | EffectId::SpamLmb
+            | EffectId::SpamRmb
+            | EffectId::SilentReload
             | EffectId::Message => {
                 let effective = duration_ms.max(self.timings.min_timed_ms);
                 Some(Duration::from_millis(effective.saturating_add(margin)))
@@ -811,9 +933,13 @@ impl EffectEngine {
         message: Option<&Message>,
     ) -> Result<(), String> {
         match effect_id {
-            EffectId::Knife => {
+            EffectId::Knife | EffectId::Pistol => {
                 self.backend.ensure_cs2_foreground()?;
-                let _hold = self.acquire_key_hold(KeyCode::Num3)?;
+                let _hold = self.acquire_key_hold(if effect_id == EffectId::Knife {
+                    KeyCode::Num3
+                } else {
+                    KeyCode::Num2
+                })?;
                 self.sleep_interruptible(
                     self.timings.knife_hold_ms,
                     epoch_at_start,
@@ -846,14 +972,68 @@ impl EffectEngine {
                 Ok(())
             }
             EffectId::DropWeapon => {
-                let _hold = self.acquire_key_hold(KeyCode::G)?;
-                self.sleep_interruptible(
-                    self.timings.tap_hold_ms,
-                    epoch_at_start,
-                    local_cancel,
-                    local_notify,
-                )
-                .await?;
+                // The knife cannot be dropped. First the pistol, then the main weapon: whoever has
+                // no main weapon ends up with the pistol.
+                let tap =
+                    |key, after| self.tap(key, after, epoch_at_start, local_cancel, local_notify);
+                let _block = self.acquire_key_block(&WEAPON_KEYS)?;
+                tap(KeyCode::Num2, self.timings.tap_hold_ms).await?;
+                tap(KeyCode::Num1, self.timings.switch_ms).await?;
+                tap(KeyCode::G, 0).await
+            }
+            EffectId::SpamLmb | EffectId::SpamRmb => {
+                let button = if effect_id == EffectId::SpamLmb {
+                    MouseButton::Left
+                } else {
+                    MouseButton::Right
+                };
+                let effective = duration_ms.max(self.timings.min_timed_ms);
+                let ends = tokio::time::Instant::now() + Duration::from_millis(effective);
+                while tokio::time::Instant::now() < ends {
+                    let click = self.acquire_mouse_hold(button)?;
+                    self.sleep_interruptible(
+                        self.timings.click_ms,
+                        epoch_at_start,
+                        local_cancel,
+                        local_notify,
+                    )
+                    .await?;
+                    drop(click);
+                    self.sleep_interruptible(
+                        self.timings.click_ms,
+                        epoch_at_start,
+                        local_cancel,
+                        local_notify,
+                    )
+                    .await?;
+                }
+                Ok(())
+            }
+            EffectId::SilentReload => {
+                let effective = duration_ms.max(self.timings.min_timed_ms);
+                // CS2 reloads silently, and slowly, while R is held. Shooting or another weapon
+                // would end it, so neither works meanwhile.
+                let _lock = self.acquire_weapon_lock()?;
+                let _block = self.acquire_key_block(&WEAPON_KEYS)?;
+                let _hold = self.acquire_key_hold(KeyCode::R)?;
+                self.sleep_interruptible(effective, epoch_at_start, local_cancel, local_notify)
+                    .await
+            }
+            EffectId::RandomBuy => {
+                let purchases = choose_purchases(&self.lock_buy(), seed);
+                let tap = |key| {
+                    let menu = self.timings.menu_ms;
+                    self.tap(key, menu, epoch_at_start, local_cancel, local_notify)
+                };
+                // The player's own digits would buy something else.
+                let _block = self.acquire_key_block(&WEAPON_KEYS)?;
+                for item in purchases {
+                    // Opened anew for every item, so that the first digit is always a column.
+                    tap(KeyCode::B).await?;
+                    tap(KeyCode::digit(item / 10)).await?;
+                    tap(KeyCode::digit(item % 10)).await?;
+                    tap(KeyCode::B).await?;
+                }
                 Ok(())
             }
             EffectId::MouseJerk => {
@@ -1018,6 +1198,28 @@ impl EffectEngine {
         }
     }
 
+    /// Presses a key briefly and waits a moment.
+    async fn tap(
+        &self,
+        key: KeyCode,
+        after_ms: u64,
+        epoch_at_start: u64,
+        local_cancel: &AtomicBool,
+        local_notify: &Notify,
+    ) -> Result<(), String> {
+        let hold = self.acquire_key_hold(key)?;
+        self.sleep_interruptible(
+            self.timings.tap_hold_ms,
+            epoch_at_start,
+            local_cancel,
+            local_notify,
+        )
+        .await?;
+        drop(hold);
+        self.sleep_interruptible(after_ms, epoch_at_start, local_cancel, local_notify)
+            .await
+    }
+
     fn acquire_key_hold(&self, key: KeyCode) -> Result<KeyHoldGuard, String> {
         {
             let mut holds = match self.holds.lock() {
@@ -1127,6 +1329,16 @@ impl EffectEngine {
             backend: Arc::clone(&self.backend),
         };
         self.backend.set_movement_swapped(true)?;
+        Ok(guard)
+    }
+
+    fn acquire_weapon_lock(&self) -> Result<WeaponLockGuard, String> {
+        self.holds().weapon_locks += 1;
+        let guard = WeaponLockGuard {
+            holds: Arc::clone(&self.holds),
+            backend: Arc::clone(&self.backend),
+        };
+        self.backend.set_weapon_locked(true)?;
         Ok(guard)
     }
 
@@ -1323,6 +1535,24 @@ impl Drop for MovementSwapGuard {
         };
         if !still {
             let _ = self.backend.set_movement_swapped(false);
+        }
+    }
+}
+
+struct WeaponLockGuard {
+    holds: Arc<Mutex<ActiveHolds>>,
+    backend: Arc<dyn InputBackend>,
+}
+
+impl Drop for WeaponLockGuard {
+    fn drop(&mut self) {
+        let still = {
+            let mut holds = self.holds.lock().unwrap_or_else(|e| e.into_inner());
+            holds.weapon_locks = holds.weapon_locks.saturating_sub(1);
+            holds.weapon_locks > 0
+        };
+        if !still {
+            let _ = self.backend.set_weapon_locked(false);
         }
     }
 }

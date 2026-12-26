@@ -32,6 +32,8 @@ pub fn detect_elevated_foreground() -> ElevatedStatus {
     ElevatedStatus::default()
 }
 
+pub fn warm_up() {}
+
 pub fn detect_exclusive_fullscreen() -> bool {
     false
 }
@@ -134,6 +136,9 @@ impl InputBackend for StubInputBackend {
         Ok(())
     }
     fn set_all_input_blocked(&self, _blocked: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn set_weapon_locked(&self, _locked: bool) -> Result<(), String> {
         Ok(())
     }
     fn repeat_key(&self, _key: KeyCode) -> Result<(), String> {

@@ -2,7 +2,7 @@ name: Release
 
 on:
   push:
-    # Test builds (v1.2.0-beta.1) are built on the owner's Windows machine and uploaded by hand.
+    # Test builds (v1.2.0-beta.1) come from beta.yml.
     tags: ['v*', '!v*-*']
 
 permissions:

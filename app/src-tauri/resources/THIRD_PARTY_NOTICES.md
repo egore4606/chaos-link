@@ -28,7 +28,7 @@ before the program is sold, carries ads or is promoted to a wide audience:
 - `freddy`, `foxy`: animations from Five Nights at Freddy's, copyright Scott Cawthon, by way of the
   Five Nights at Freddy's Wiki (https://freddy-fazbears-pizza.fandom.com)
 - `mokryi-kot`, `goomba`: animations from https://tenor.com; Goomba is a character of Nintendo
-- the footsteps: `player/footsteps/concrete_ct` from Counter-Strike 2, copyright Valve Corporation
+- the footsteps: `player/footsteps/new/{concrete_ct,metal_grate,wood,gravel}` from Counter-Strike 2 / CS:GO, copyright Valve Corporation (public mirror: https://github.com/sourcesounds/csgo)
 - meme and game sounds in these and other jumpscares: https://www.myinstants.com
 
 ## Fonts

@@ -130,6 +130,31 @@ const tests = {
     assert.equal(await draw.inputValue(), '1800')
     await app.done()
   },
+  async 'random buy lets the host choose count and items but keeps at least one'() {
+    const app = await open()
+    await app.tab('Эффекты')
+    await app.page.locator('.key', { hasText: 'Случайная закупка' }).click()
+    await app.see('Что покупать')
+    await app.button('Покупок за раз: Больше').click()
+    const count = app.page.getByRole('textbox', { name: 'Покупок за раз' })
+    assert.equal(await count.inputValue(), '2')
+    const cells = app.page.locator('.buy-grid button')
+    assert.equal(await cells.count(), 24)
+    const armor = app.button('Броня')
+    await armor.click()
+    assert.equal(await armor.getAttribute('aria-pressed'), 'false')
+    await app.see('Выбрано 23 из 24')
+    // Untick everything except the last button; the last one refuses to turn off.
+    for (let i = 1; i < 23; i++) await cells.nth(i).click()
+    await app.see('Один пункт — его и купит каждый раз')
+    const last = cells.nth(23)
+    await last.click()
+    assert.equal(await last.getAttribute('aria-pressed'), 'true')
+    await app.button('Всё').click()
+    await app.see('Любой пункт из меню')
+    assert.equal(await armor.getAttribute('aria-pressed'), 'true')
+    await app.done()
+  },
   async 'settings: shortcut, language and delete question'() {
     const app = await open()
     await app.tab('Настройки')
