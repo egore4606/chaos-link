@@ -15,7 +15,7 @@ pub mod server;
 pub mod storage;
 pub mod updates;
 
-pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const APP_VERSION: &str = env!("CHAOS_LINK_VERSION");
 pub const DEFAULT_DIRECTORY_URL: &str = "https://chaos.egore4606.eu";
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const CONSENT_VERSION: u32 = 1;

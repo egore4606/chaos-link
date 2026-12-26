@@ -69,7 +69,7 @@ jobs:
           npm --prefix app/ui ci --no-audit --no-fund
           npm --prefix app/ui run build
           Push-Location app
-          npm --prefix ui exec -- tauri build --bundles nsis
+          npm --prefix ui exec -- tauri build --bundles nsis --config src-tauri/tauri.beta.json
           Pop-Location
           New-Item -ItemType Directory -Force dist-app | Out-Null
           Copy-Item (Get-ChildItem app/target/release/bundle/nsis/*-setup.exe)[0] dist-app/ChaosLink-Setup.exe
