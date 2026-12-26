@@ -6,8 +6,11 @@
 
 **Let your friends sabotage your CS2 session from their phones in real time.**
 
+[Русский](README.md) | **English**
+
 [![CI](https://github.com/egore4606/chaos-link/actions/workflows/ci.yml/badge.svg)](https://github.com/egore4606/chaos-link/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/egore4606/chaos-link)](https://github.com/egore4606/chaos-link/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Windows](https://img.shields.io/badge/host-Windows-0078D4?logo=windows)](README.md#требования)
 
 ## Easy setup — three steps
@@ -60,4 +63,8 @@ The installer supports Russian and English; the application console is currently
 > [!NOTE]
 > The generated `https://*.trycloudflare.com` address changes after each restart. Cloudflare Quick Tunnels are intended for temporary sessions, not permanent production hosting.
 
-No open-source license has been granted yet. Unless a license is added, the repository remains publicly viewable source with all rights reserved by its owner.
+## Contributing, support, and license
+
+See [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [SUPPORT.md](SUPPORT.md), [SECURITY.md](SECURITY.md), and [CHANGELOG.md](CHANGELOG.md).
+
+This project is licensed under the **MIT License** — see [LICENSE](LICENSE) for details. Third-party installer component notices are listed in [installer/THIRD_PARTY_NOTICES.md](installer/THIRD_PARTY_NOTICES.md).
