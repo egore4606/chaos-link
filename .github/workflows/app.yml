@@ -12,6 +12,12 @@ on:
 permissions:
   contents: read
 
+# A newer push makes the older build of the same branch pointless. A release calls
+# this workflow under its own name and gets its own group, so it is never cancelled.
+concurrency:
+  group: windows-app-${{ github.workflow == 'Windows App' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   linux:
     name: Linux (core, protocol, UI)
@@ -26,6 +32,11 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+
+      - name: Restore compiled Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -80,6 +91,11 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+
+      - name: Restore compiled Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
