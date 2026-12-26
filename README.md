@@ -2,10 +2,11 @@
 
 **Позвольте друзьям мешать вам играть в CS2 прямо со своих телефонов.**
 
-[English version](README.en.md)
+**Русский** | [English](README.en.md)
 
 [![CI](https://github.com/egore4606/chaos-link/actions/workflows/ci.yml/badge.svg)](https://github.com/egore4606/chaos-link/actions/workflows/ci.yml)
 [![Последний релиз](https://img.shields.io/github/v/release/egore4606/chaos-link)](https://github.com/egore4606/chaos-link/releases/latest)
+[![Лицензия: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Windows](https://img.shields.io/badge/host-Windows-0078D4?logo=windows)](#требования)
 
 ## Простая установка — три шага
@@ -179,14 +180,15 @@ Chaos Link использует отдельные общие токены дл�
 apps/server/     WebSocket-сервер ASP.NET Core и состояние комнаты
 apps/web/        Адаптивная панель управления на React + Vite
 apps/agent/      .NET-агент игрового компьютера
+apps/control/    Консоль оператора и управление жизненным циклом
 ahk/             Обработчик разрешённых эффектов на AutoHotkey v2
 installer/       Прозрачный переносимый установщик Windows
 scripts/         Сборка, запуск, остановка и smoke-тесты
 docs/            Описание протокола и изображение интерфейса
 ```
 
-## Участие в разработке и поддержка
+## Участие в разработке, поддержка и лицензия
 
-Сообщения о воспроизводимых ошибках и точечные улучшения приветствуются. Прочитайте [CONTRIBUTING.md](CONTRIBUTING.md), создавайте [GitHub Issues](https://github.com/egore4606/chaos-link/issues) для ошибок и предложений, а по вопросам использования обращайтесь к [SUPPORT.md](SUPPORT.md).
+Сообщения о воспроизводимых ошибках и точечные улучшения приветствуются. Прочитайте [CONTRIBUTING.md](CONTRIBUTING.md) и [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), историю изменений смотрите в [CHANGELOG.md](CHANGELOG.md), создавайте [GitHub Issues](https://github.com/egore4606/chaos-link/issues) для ошибок и предложений, а по вопросам использования обращайтесь к [SUPPORT.md](SUPPORT.md).
 
-Открытая лицензия пока не предоставлена. Пока она не добавлена, исходный код доступен для просмотра, но все права сохраняются за владельцем репозитория.
+Проект распространяется по лицензии **MIT** — подробности в файле [LICENSE](LICENSE). Сведения о лицензиях сторонних компонентов установщика приведены в [installer/THIRD_PARTY_NOTICES.md](installer/THIRD_PARTY_NOTICES.md).
