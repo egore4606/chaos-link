@@ -6,7 +6,7 @@ repository.workspace = true
 
 [lib]
 name = "chaos_link_app_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [[bin]]
 name = "ChaosLink"
