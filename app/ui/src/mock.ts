@@ -61,6 +61,7 @@ const DEFAULT_EFFECTS_META: Array<{
   { id: 'spam_rmb', defaultLabel: 'Спам ПКМ', category: 'Управление', icon: 'mouse-pointer-click', cooldown: 45, duration: 2, supportsDuration: true, minDuration: 1, maxDuration: 15 },
   { id: 'silent_reload', defaultLabel: 'Тихая перезарядка', category: 'Быстрые действия', icon: 'volume-x', cooldown: 60, duration: 5, supportsDuration: true, minDuration: 2, maxDuration: 12 },
   { id: 'random_buy', defaultLabel: 'Случайная закупка', category: 'Быстрые действия', icon: 'shopping-cart', cooldown: 60, duration: 0, supportsDuration: false, minDuration: 0, maxDuration: 0 },
+  { id: 'special_buy', defaultLabel: 'Специальная закупка', category: 'Быстрые действия', icon: 'shopping-cart', cooldown: 60, duration: 0, supportsDuration: false, minDuration: 0, maxDuration: 0 },
 ]
 
 function buildDefaultEffectConfigs(): Record<EffectId, EffectConfig> {

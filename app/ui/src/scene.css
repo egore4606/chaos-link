@@ -22,8 +22,8 @@
 .fx-spam_lmb .gun { animation: kick .12s linear 18 }
 .fx-spam_rmb .gun { animation: rmb .26s ease-in-out 8 }
 .fx-spam_lmb .click, .fx-spam_rmb .click { animation: click .14s steps(2, end) 16 }
-.fx-random_buy .buy-menu { animation: ad 2.500s ease-in-out }
-.fx-random_buy .pick { animation: pick .45s ease-in-out 4 }
+:is(.fx-random_buy, .fx-special_buy) .buy-menu { animation: ad 2.500s ease-in-out }
+.fx-random_buy .pick, .fx-special_buy .pick { animation: pick .45s ease-in-out 4 }
 .fx-grenade_feet .world { animation: lookdown 2.500s ease-in-out }
 .fx-grenade_feet .gun { transform: translate(300px, 420px); animation: none }
 .fx-grenade_feet .grenade { animation: toss 1.200s ease-in forwards }

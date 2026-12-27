@@ -6,7 +6,7 @@ export type Group = 'move' | 'weapon' | 'screen'
 /** Same order and colours as the keys friends see on the website. */
 export const GROUPS: Array<[Group, EffectId[]]> = [
   ['move', ['jump', 'hold_ctrl', 'block_wasd', 'swap_wasd']],
-  ['weapon', ['reload', 'silent_reload', 'knife', 'pistol', 'drop_weapon', 'random_buy', 'block_lmb', 'spam_lmb', 'spam_rmb', 'grenade_feet']],
+  ['weapon', ['reload', 'silent_reload', 'knife', 'pistol', 'drop_weapon', 'random_buy', 'special_buy', 'block_lmb', 'spam_lmb', 'spam_rmb', 'grenade_feet']],
   ['screen', ['mouse_jerk', 'flash', 'screamer', 'fake_ad', 'roach', 'keyhole', 'message', 'footsteps']],
 ]
 
@@ -47,6 +47,7 @@ const glyphs: Record<string, ReactNode> = {
   spam_lmb: <><path d="M12 5.500c-3.500 0-6 2.500-6 6v.500h6z" fill="currentColor"/><rect x="6" y="5.500" width="12" height="16" rx="6"/><path d="M6 12h12M12 5.500V12M2.500 6.500 4.500 7.500M4.500 2.500 6 4.500M9 1.500v2"/></>,
   spam_rmb: <><path d="M12 5.500c3.500 0 6 2.500 6 6v.500h-6z" fill="currentColor"/><rect x="6" y="5.500" width="12" height="16" rx="6"/><path d="M6 12h12M12 5.500V12M21.500 6.500 19.500 7.500M19.500 2.500 18 4.500M15 1.500v2"/></>,
   silent_reload: <><path d="M3 9v6h4l5.500 4.500v-15L7 9z" fill="currentColor"/><path d="m16.500 9.500 5 5m0-5-5 5"/></>,
+  special_buy: <><path d="M5 3h14v18l-3-2-2.500 2-2.500-2-2.500 2L5 19z" fill="currentColor"/><path d="m8.500 9.500 2.500 2.500 4.500-5M9 15.500h6" stroke="var(--key,#fff)"/></>,
   random_buy: <><path d="M2 4h3l2.500 11h11l2.500-8H6.200"/><path d="M6.500 7h14.500l-2.500 8h-11z" fill="currentColor"/><g fill="currentColor" stroke="none"><circle cx="9.500" cy="19.500" r="2.200"/><circle cx="17.500" cy="19.500" r="2.200"/></g></>,
   other: <path d="m13.500 1.500-9.500 13h7l-1 8 10-13h-7.500z" fill="currentColor"/>,
   download: <><path d="M12 3v11m-5-4.500 5 5 5-5"/><path d="M4 20h16"/></>,

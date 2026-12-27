@@ -157,6 +157,14 @@ const tests = {
     assert.equal(await armor.getAttribute('aria-pressed'), 'true')
     await app.done()
   },
+  async 'special buy stands next to random buy and leaves the choice to friends'() {
+    const app = await open()
+    await app.tab('Эффекты')
+    await app.page.locator('.key', { hasText: 'Специальная закупка' }).click()
+    await app.see('Друг сам выбирает до 8 предметов')
+    assert.equal(await app.page.locator('.buy-grid').count(), 0)
+    await app.done()
+  },
   async 'settings: shortcut, language and delete question'() {
     const app = await open()
     await app.tab('Настройки')

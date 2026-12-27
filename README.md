@@ -54,7 +54,7 @@ You open a room on your PC and send the link to your friends. They open it on th
 | Group | Effects |
 | --- | --- |
 | **Movement** | Jump, crouch, block WASD, drunk legs |
-| **Weapon** | Reload, silent reload, pull out the knife, pull out the pistol, drop the weapon, random buy, hold left click, spam left click, spam right click, grenade at your feet |
+| **Weapon** | Reload, silent reload, pull out the knife, pull out the pistol, drop the weapon, random buy, special buy, hold left click, spam left click, spam right click, grenade at your feet |
 | **Screen and jokes** | Jerk the aim, white flash, jumpscare, ad, cockroach, keyhole, message, footsteps behind you |
 
 - **You set the rules.** Turn any effect off, change its break and duration, choose what random buy may purchase.
@@ -92,7 +92,7 @@ The room runs on your computer. The website only tells a phone where to find it:
 - The installer has no code signature yet, so Windows may warn about an unknown publisher. Do not turn off any protection for it. Download it only from this repository and [compare its SHA-256](docs/TRUST_AND_SIGNING.md).
 
 > [!NOTE]
-> The app does not touch the game's files or memory and injects nothing into it. Still, the anti-cheat decides, and nobody can promise for it: play private matches, follow the platform's rules and keep Trusted Mode on. This is an independent project, not affiliated with Valve.
+> The app reads your key bindings from the CS2 settings. It does not change the game's files, does not touch its memory and injects nothing into it. Still, the anti-cheat decides, and nobody can promise for it: play private matches, follow the platform's rules and keep Trusted Mode on. This is an independent project, not affiliated with Valve.
 
 Please report vulnerabilities [privately](SECURITY.md).
 
