@@ -8,10 +8,9 @@
 
 ## Проверка
 
-- [ ] `dotnet build ChaosLink.sln --configuration Release`
-- [ ] `npm run lint` в `apps/web`
-- [ ] `npm run build` в `apps/web`
-- [ ] Smoke-тест, если изменены протокол или синхронизация
+- [ ] `cargo fmt`, `clippy` и `cargo test -p chaos-link-core`
+- [ ] `npm run build` и `npm test` в `app/ui`
+- [ ] Проверено на Windows, если изменены ввод, экран, туннель или установщик
 
 ## Влияние на безопасность и интерфейс
 

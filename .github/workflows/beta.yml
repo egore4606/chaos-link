@@ -1,0 +1,87 @@
+name: Beta
+
+# The short way to a test build: no tests here, they run next to it in app.yml.
+on:
+  push:
+    branches: [feat/new-effects]
+    paths: ['app/**', '.github/workflows/beta.yml']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: beta
+  cancel-in-progress: true
+
+jobs:
+  # The same job name as in app.yml, because the cache of compiled dependencies is found by it.
+  windows:
+    name: Build and publish the test version
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Look for a version that is not out yet
+        id: version
+        shell: bash
+        run: |
+          tag="v$(jq -r .version app/src-tauri/tauri.conf.json | tr -d '\r')"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [[ "$tag" == *-* ]] && ! gh release view "$tag" >/dev/null 2>&1; then
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Rust toolchain
+        if: steps.version.outputs.new
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Restore compiled Rust dependencies
+        if: steps.version.outputs.new
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+          save-if: false
+
+      - name: Setup Node.js
+        if: steps.version.outputs.new
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/ui/package-lock.json
+
+      - name: Build the installer
+        if: steps.version.outputs.new
+        shell: pwsh
+        env:
+          CHAOS_LINK_VERIFY_CLOUDFLARED: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          ./app/scripts/prepare-cloudflared.ps1
+          npm --prefix app/ui ci --no-audit --no-fund
+          npm --prefix app/ui run build
+          Push-Location app
+          npm --prefix ui exec -- tauri build --bundles nsis --config src-tauri/tauri.beta.json
+          Pop-Location
+          New-Item -ItemType Directory -Force dist-app | Out-Null
+          Copy-Item (Get-ChildItem app/target/release/bundle/nsis/*-setup.exe)[0] dist-app/ChaosLink-Setup.exe
+          $hash = (Get-FileHash dist-app/ChaosLink-Setup.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$PWD/dist-app/SHA256SUMS.txt", "$hash  ChaosLink-Setup.exe`n")
+
+      - name: Publish it for the beta channel
+        if: steps.version.outputs.new
+        shell: bash
+        run: |
+          tag="${{ steps.version.outputs.tag }}"
+          # The owner's Windows machine may have been faster.
+          if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
+          gh release create "$tag" --prerelease --target "$GITHUB_SHA" --title "Chaos Link ${tag#v}" \
+            --notes-file docs/beta-notes.md dist-app/ChaosLink-Setup.exe dist-app/SHA256SUMS.txt

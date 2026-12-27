@@ -1,194 +1,145 @@
-# Chaos Link
+<p align="center">
+  <img src="docs/assets/hero.png" width="100%" alt="Chaos Link: a phone with effect buttons next to a CS2-style scene where the WASD keys are blocked">
+</p>
 
-**Позвольте друзьям мешать вам играть в CS2 прямо со своих телефонов.**
+<h1 align="center">Chaos Link</h1>
 
-**Русский** | [English](README.en.md)
+<p align="center"><b>Your friends press buttons on their phones and mess with your CS2 game.</b></p>
 
-[![CI](https://github.com/egore4606/chaos-link/actions/workflows/ci.yml/badge.svg)](https://github.com/egore4606/chaos-link/actions/workflows/ci.yml)
-[![Последний релиз](https://img.shields.io/github/v/release/egore4606/chaos-link)](https://github.com/egore4606/chaos-link/releases/latest)
-[![Лицензия: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Windows](https://img.shields.io/badge/host-Windows-0078D4?logo=windows)](#требования)
+<p align="center">
+  <a href="https://github.com/egore4606/chaos-link/actions/workflows/app.yml"><img src="https://github.com/egore4606/chaos-link/actions/workflows/app.yml/badge.svg?branch=main" alt="Build status"></a>
+  <a href="https://github.com/egore4606/chaos-link/releases/latest"><img src="https://img.shields.io/github/v/release/egore4606/chaos-link?color=456aa6" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8dbb9b" alt="License: MIT"></a>
+</p>
 
-## Простая установка — три шага
+<p align="center"><b>English</b> · <a href="README.ru.md">Русский</a> · <a href="README.uk.md">Українська</a></p>
 
-1. **[Скачайте ChaosLink-Setup.exe](https://github.com/egore4606/chaos-link/releases/latest/download/ChaosLink-Setup.exe)** из последнего релиза.
-2. Запустите файл и пройдите обычный мастер установки. Интернет для установки не нужен: .NET, AutoHotkey и `cloudflared` уже находятся внутри EXE.
-3. Запустите Chaos Link ярлыком, затем скопируйте из консоли сайт, код комнаты и **пароль друзей**. Обычный запуск не требует запроса UAC.
+<p align="center">
+  <a href="https://github.com/egore4606/chaos-link/releases/latest/download/ChaosLink-Setup.exe"><img src="https://img.shields.io/badge/Download_for_Windows-b5493c?style=for-the-badge" alt="Download for Windows"></a>
+  <a href="https://chaos.egore4606.eu/demo"><img src="https://img.shields.io/badge/Try_the_demo-456aa6?style=for-the-badge" alt="Try the demo"></a>
+</p>
 
-В меню «Пуск» появятся все команды программы. Если оставить выбранной соответствующую опцию мастера, основные ярлыки также появятся на рабочем столе:
+## What it does
 
-- `Chaos Link - Start` — запустить систему и открыть живые логи;
-- `Chaos Link - Stop` — полностью остановить сервер, агент и временный туннель;
-- `Chaos Link - Files` — открыть папки программы и скримеров;
-- `Chaos Link - Uninstall` — полностью удалить Chaos Link.
+You open a room on your PC and send the link to your friends. They open it on their phones, with nothing to install, and get a pad of 22 buttons: block your WASD, throw away your weapon, drop a grenade at your feet, let a cockroach loose on your screen. Every button has a break shared by all friends, so they have to agree on the best moment to ruin.
 
-В открытой консоли можно вводить `status`, `info`, `restart`, `stop`, `folder` или `help`. Команда `info` повторно показывает ссылку и пароли, а `restart` перезапускает сервер и агент без смены текущего туннеля.
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/app-room.png" alt="Room tab: room code, password, connected friends and recent events"></td>
+    <td width="50%"><img src="docs/assets/app-effects.png" alt="Effects tab: all buttons with their breaks and a preview of the selected effect"></td>
+  </tr>
+  <tr>
+    <td align="center">The room: who is in and what they pressed</td>
+    <td align="center">The effects: tune each one and try it on yourself</td>
+  </tr>
+</table>
 
-> [!CAUTION]
-> Не отключайте Microsoft Defender или Chrome Safe Browsing ради установки. До появления доверенной цифровой подписи Windows может показывать предупреждение «неизвестный издатель» для нового EXE. Скачивайте файл только из раздела Releases этого репозитория и сверяйте SHA-256 с `SHA256SUMS.txt` из того же релиза. Подробнее: [доверие к сборкам и цифровая подпись](docs/TRUST_AND_SIGNING.md).
+## Getting started
 
-Chaos Link превращает обычную игру с друзьями в совместное испытание хаосом. Программа запускается на Windows-компьютере согласившегося игрока. Вы отправляете друзьям ссылку на комнату, а они с телефонов или из браузера могут в самый неподходящий момент заставить игрока прыгнуть или перезарядиться, достать нож, резко дёрнуть прицел, заблокировать движение, ослепить экран или включить случайный скример. Все видят общие кулдауны, поэтому друзья играют против «жертвы» вместе, а не нажимают несвязанные кнопки.
+1. Download [ChaosLink-Setup.exe](https://github.com/egore4606/chaos-link/releases/latest/download/ChaosLink-Setup.exe) and install it. No administrator rights needed.
+2. Press **Open the room**, then **Copy the link**, and send it to your friends.
+3. In the CS2 video settings choose **Fullscreen Windowed**, then play.
+
+> [!TIP]
+> Too much fun? <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F12</kbd> releases every key, clears the screen and pauses the room. It works on top of the game, and you can change the shortcut.
 
 > [!IMPORTANT]
-> Chaos Link намеренно воздействует на клавиатуру, мышь, экран и звук компьютера игрока. Устанавливайте и запускайте его только с осознанного разрешения владельца компьютера. В программе нет автозапуска, скрытой службы, удалённой командной строки, DLL-инъекций или доступа к памяти игры.
+> The app presses keys, moves the mouse, plays sounds and draws over the game. Install it only on your own computer and give the link only to people you know.
 
-![Панель Chaos Link на компьютере и телефоне](docs/ui-concept.png)
+> [!WARNING]
+> The white flash and the jumpscares can be dangerous for people with photosensitive epilepsy or sensitivity to sudden loud sounds. Turn them off on the Effects tab before you open the room.
 
-## Что могут делать друзья
+## What friends can do
 
-- Подключать к одной комнате любое количество браузеров
-- Видеть общие серверные кулдауны в реальном времени
-- Ставить систему на паузу, менять кулдауны эффектов и блокировать гостя на 30 секунд или до ручной разблокировки
-- Запускать одиннадцать разрешённых эффектов через AutoHotkey v2
-- Использовать случайные изображения и звуки скримеров из собственных папок
-- Подключаться по локальной сети или через временный Cloudflare Quick Tunnel
-- Устанавливать всё одним Windows-файлом с ярлыками запуска, остановки и удаления
-- Экстренно освобождать ввод из админ-панели или сочетанием `Ctrl+Shift+F12`
+| Group | Effects |
+| --- | --- |
+| **Movement** | Jump, crouch, block WASD, drunk legs |
+| **Weapon** | Reload, silent reload, pull out the knife, pull out the pistol, drop the weapon, random buy, hold left click, spam left click, spam right click, grenade at your feet |
+| **Screen and jokes** | Jerk the aim, white flash, jumpscare, ad, cockroach, keyhole, message, footsteps behind you |
 
-## Как это работает
+- **You set the rules.** Turn any effect off, change its break and duration, choose what random buy may purchase.
+- **Your own media.** Seven jumpscares are included; add your own pictures and sounds to the folder.
+- **Control from your phone.** Press **Control from your phone** and scan the code to pause the room or block a guest without leaving the game.
+- **Guests stay in line.** Mute someone for 30 seconds, block them for good, or change the password to disconnect everybody.
+- **Three languages.** The app and the installer speak English, Russian and Ukrainian.
+- **Updates in one click.** The app installs new versions itself and brings the open room back.
+
+## Requirements
+
+- 64-bit Windows 10 or 11 and an internet connection on the gaming PC
+- Any modern browser on the friends' phones or computers
+
+In exclusive fullscreen Windows draws nothing over a game. The flash, jumpscare, ad and message then minimize CS2 for a moment, and the cockroach and keyhole do not work. That is why **Fullscreen Windowed** is recommended.
+
+## How it works
 
 ```mermaid
 flowchart LR
-    C1["Браузер друга"] -->|HTTPS / WebSocket| S["Сервер Chaos Link"]
-    C2["Браузер администратора"] -->|HTTPS / WebSocket| S
-    S -->|Разрешённая команда| A["Windows-агент"]
-    A -->|ID эффекта + длительность| H["AutoHotkey v2"]
-    H --> G["CS2 / рабочий стол игрока"]
-    A -->|Результат выполнения| S
-    S -->|Общее состояние и кулдауны| C1
-    S -->|Общее состояние и кулдауны| C2
+    P["Friend's phone"] -->|page and room address| W["chaos.egore4606.eu"]
+    P -->|button presses, WebSocket| T["Cloudflare Tunnel"]
+    T --> A["Chaos Link on your PC"]
+    A -->|keys, mouse, screen| G["CS2"]
+    A -->|tunnel address| W
 ```
 
-Браузер никогда не обращается к AutoHotkey напрямую. Он авторизуется на сервере ASP.NET Core, который проверяет комнату и роль, последовательно обрабатывает изменения состояния и передаёт разрешённые ID эффектов единственному агенту игрового компьютера. Примеры сообщений приведены в описании [протокола WebSocket](docs/protocol.md).
+The room runs on your computer. The website only tells a phone where to find it: the password and the button presses go through the tunnel, not through the website. The tunnel address changes every time, the link for friends stays the same. Details are in the [protocol description](docs/protocol.md) (in Russian).
 
-## После установки
+## Security and privacy
 
-Установщик размещает самодостаточные приложения .NET, AutoHotkey v2 и зафиксированную версию `cloudflared` в `%LOCALAPPDATA%\ChaosLink`. Во время сборки сторонние файлы проверяются по SHA-256; на компьютере пользователя сетевые загрузки не выполняются. Обновление сохраняет комнату и ключи доступа. Установщик не добавляет программу в автозагрузку и не создаёт службу Windows. Никому не передавайте **пароль администратора**: друзьям нужен только **пароль друзей**.
-
-Стандартный журнал мастера создаётся в `%TEMP%` с именем `Setup Log*.txt`, журнал первоначальной настройки находится в `%LOCALAPPDATA%\ChaosLink\runtime\install-bootstrap.log`, а полный журнал запуска — в `runtime\startup.log`. Если программа сообщает об ошибке, приложите эти файлы вместе с соответствующими `*.err.log` к обращению в поддержку.
-
-Удалить программу можно через «Установленные приложения» Windows или ярлык «Удалить Chaos Link» в меню «Пуск». Деинсталлятор остановит процессы Chaos Link, удалит его правило брандмауэра, ярлыки, настройки и пользовательские файлы скримеров.
+- The room listens on `127.0.0.1` only. Friends can trigger the listed effects and nothing else: there is no remote shell and no file access.
+- The room key and passwords are encrypted by Windows and cut out of logs and support reports.
+- There is no service and no firewall change. The app starts with Windows only if you turn that on.
+- The installer has no code signature yet, so Windows may warn about an unknown publisher. Do not turn off any protection for it. Download it only from this repository and [compare its SHA-256](docs/TRUST_AND_SIGNING.md).
 
 > [!NOTE]
-> Адрес вида `https://*.trycloudflare.com` меняется после каждого перезапуска. Cloudflare Quick Tunnels подходят для временных игровых сессий, а не для постоянного хостинга.
+> The app does not touch the game's files or memory and injects nothing into it. Still, the anti-cheat decides, and nobody can promise for it: play private matches, follow the platform's rules and keep Trusted Mode on. This is an independent project, not affiliated with Valve.
 
-## Требования
+Please report vulnerabilities [privately](SECURITY.md).
 
-### Готовый установщик
+<details>
+<summary><b>Where the files are</b></summary>
 
-- 64-разрядный компьютер с Windows 10 (1607+) или Windows 11
-- Интернет только при запуске публичного Cloudflare Tunnel; установка полностью офлайн
-- Возможность подтвердить один запрос UAC для агента ввода и правила локальной сети в брандмауэре
-- Современный браузер на каждом управляющем устройстве
-
-### Разработка
-
-- [.NET SDK 9](https://dotnet.microsoft.com/download/dotnet/9.0)
-- [Node.js 20 or newer](https://nodejs.org/)
-- [AutoHotkey v2](https://www.autohotkey.com/) на игровом компьютере
-
-## Настройка для разработки
-
-Сборка веб-приложения:
-
-```powershell
-cd apps/web
-npm ci
-npm run lint
-npm run build
-```
-
-Сборка решения .NET:
-
-```powershell
-cd ../..
-dotnet restore ChaosLink.sln
-dotnet build ChaosLink.sln --configuration Release --no-restore
-```
-
-Запуск сервера и агента в отдельных терминалах:
-
-```powershell
-dotnet run --project apps/server --urls http://0.0.0.0:5075
-dotnet run --project apps/agent
-```
-
-На этом компьютере откройте `http://localhost:5075`, а в той же локальной сети — `http://<gaming-pc-ip>:5075`.
-
-Настройки в репозитории содержат только тестовые данные для разработки:
-
-| Роль | Тестовое значение | Ключ настройки |
-| --- | --- | --- |
-| Комната | `K7M2` | `ChaosLink:RoomCode` |
-| Гость | `friend-access` | `ChaosLink:ControllerToken` |
-| Администратор | `admin-access` | `ChaosLink:AdminToken` |
-| Агент | `agent-secret` | `ChaosLink:AgentToken` |
-
-> [!WARNING]
-> Замените все тестовые значения перед публикацией сервера, настроенного вручную. Установщик из релиза автоматически создаёт новые случайные значения. Браузер хранит ключи только в хранилище текущей сессии.
-
-## Эффекты и управление
-
-| Группа | Эффекты |
+| Folder | Contents |
 | --- | --- |
-| Быстрые действия | Достать нож, перезарядиться, прыгнуть, выбросить оружие |
-| Управление | Дёрнуть мышь, удерживать Ctrl, заблокировать WASD или ЛКМ, кинуть гранату под себя |
-| Экран и звук | Белая вспышка, случайный скример |
+| `%LOCALAPPDATA%\Chaos Link` | The app itself |
+| `%APPDATA%\ChaosLink` | Settings, room key and passwords (encrypted by Windows), jumpscare files |
+| `%LOCALAPPDATA%\ChaosLink-data` | Logs and temporary files |
 
-Добавляйте свои файлы в установленные папки `screamer\images` и `screamer\sounds`. При активации приложение независимо выбирает случайные изображение и звук; если папки пусты, используется встроенный вариант.
+Remove the app in Windows Settings like any other. The uninstaller can also delete your settings.
 
-Администратор может поставить все эффекты на паузу, заблокировать подключённого гостя на 30 секунд или до ручной разблокировки и установить общие кулдауны от 0 до 3600 секунд. Для экстренного освобождения удерживаемых клавиш и временных блокировок нажмите `Ctrl+Shift+F12` на игровом компьютере.
+</details>
 
-## Сборка установщика Windows
+## Development
 
-```powershell
-.\scripts\build-portable-installer.ps1
-```
-
-Сборка требует Inno Setup 6.7+ и создаёт единый `dist\ChaosLink-Setup.exe`. В него входят самодостаточные сборки .NET и проверенные по SHA-256 версии AutoHotkey и `cloudflared`. Сеть используется только на машине сборки; готовый EXE устанавливается офлайн.
-
-Ручное локальное развёртывание с новыми учётными данными:
-
-```powershell
-.\scripts\publish-chaos-link.ps1
-.\scripts\start-chaos-link.ps1
-# позже
-.\scripts\stop-chaos-link.ps1
-```
-
-Рабочие учётные данные сохраняются в `.runtime/access.json`; этот файл исключён из Git. В установленной версии их также можно увидеть командой `info` в управляющей консоли.
-
-## Проверка
-
-При запущенном сервере:
-
-```powershell
-node scripts/smoke-test.mjs
-```
-
-Smoke-тест подключает одного агента и два контроллера, запускает эффект, проверяет одинаковый кулдаун у обоих контроллеров и убеждается, что немедленный повторный запуск отклонён.
-
-## Безопасность и правила игры
-
-Chaos Link использует отдельные общие токены для каждой роли и список разрешённых идентификаторов эффектов. Не публикуйте отдельно адрес агента, не передавайте ключ администратора или агента и не добавляйте рабочие файлы в Git. Перед публикацией сервера или сообщением об уязвимости прочитайте [SECURITY.md](SECURITY.md).
-
-Правила игры и платформы могут меняться, а сторонняя автоматизация ввода не гарантирует совместимость с античитом. Предпочитайте закрытые или пользовательские игры, не отключайте Trusted Mode в CS2 и останавливайте программу там, где автоматизация запрещена.
-
-## Структура проекта
+You need [Rust](https://rustup.rs) and [Node.js 22](https://nodejs.org).
 
 ```text
-apps/server/     WebSocket-сервер ASP.NET Core и состояние комнаты
-apps/web/        Адаптивная панель управления на React + Vite
-apps/agent/      .NET-агент игрового компьютера
-apps/control/    Консоль оператора и управление жизненным циклом
-ahk/             Обработчик разрешённых эффектов на AutoHotkey v2
-installer/       Прозрачный переносимый установщик Windows
-scripts/         Сборка, запуск, остановка и smoke-тесты
-docs/            Описание протокола и изображение интерфейса
+app/core/        Room, protocol, effects, settings. Runs and is tested on any system
+app/src-tauri/   The Windows app: window, input, tunnel, installer
+app/ui/          Interface: React and TypeScript
+app/scripts/     Protocol and installer checks
+docs/            Protocol, interface contract, trust in builds
 ```
 
-## Участие в разработке, поддержка и лицензия
+```sh
+cd app
+cargo test -p chaos-link-core     # room and effects, no Windows needed
+npm --prefix ui ci
+npm --prefix ui run dev           # interface in a browser with ready-made states
+```
 
-Сообщения о воспроизводимых ошибках и точечные улучшения приветствуются. Прочитайте [CONTRIBUTING.md](CONTRIBUTING.md) и [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), историю изменений смотрите в [CHANGELOG.md](CHANGELOG.md), создавайте [GitHub Issues](https://github.com/egore4606/chaos-link/issues) для ошибок и предложений, а по вопросам использования обращайтесь к [SUPPORT.md](SUPPORT.md).
+The installer is built on Windows, from the repository root:
 
-Проект распространяется по лицензии **MIT** — подробности в файле [LICENSE](LICENSE). Сведения о лицензиях сторонних компонентов установщика приведены в [installer/THIRD_PARTY_NOTICES.md](installer/THIRD_PARTY_NOTICES.md).
+```powershell
+./app/scripts/prepare-cloudflared.ps1
+npm --prefix app/ui ci
+cd app; npm --prefix ui exec -- tauri build --bundles nsis
+```
+
+## Contributing and support
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before a pull request and [SUPPORT.md](SUPPORT.md) if something does not work. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+The code is available under the [MIT License](LICENSE). It does not cover some jumpscares and sounds, which belong to their authors. They are listed in [THIRD_PARTY_NOTICES.md](app/src-tauri/resources/THIRD_PARTY_NOTICES.md).

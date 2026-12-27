@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = ["core", "src-tauri"]
+default-members = ["core"]
+
+[workspace.package]
+# The version of the program is in src-tauri/tauri.conf.json. This one never changes, so that a
+# new version does not make the compiler start from nothing.
+version = "0.0.0"
+edition = "2021"
+repository = "https://github.com/egore4606/chaos-link"
