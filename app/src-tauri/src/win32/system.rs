@@ -1,3 +1,4 @@
+use chaos_link_core::keys::{read_game_config, GameConfig};
 use chaos_link_core::migration::LEGACY_UNINSTALL_SUBKEY;
 use chaos_link_core::models::{ElevatedStatus, Language};
 use chaos_link_core::storage::StoragePaths;
@@ -30,7 +31,7 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
-    HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 use windows_sys::Win32::System::Threading::{
     CreateEventW, CreateMutexW, GetCurrentProcess, OpenEventW, OpenMutexW, OpenProcess,
@@ -42,9 +43,10 @@ use windows_sys::Win32::UI::Shell::{
     SHQueryUserNotificationState, ShellExecuteW, QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, EnumWindows, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
-    GetWindowThreadProcessId, IsWindowVisible, MessageBoxW, SetForegroundWindow, GWL_EXSTYLE,
-    IDYES, MB_ICONWARNING, MB_SETFOREGROUND, MB_YESNO, SW_SHOWNORMAL, WS_EX_TOPMOST,
+    AllowSetForegroundWindow, EnumWindows, GetCursorInfo, GetForegroundWindow, GetWindowLongPtrW,
+    GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, MessageBoxW, SetForegroundWindow,
+    CURSORINFO, CURSOR_SHOWING, GWL_EXSTYLE, IDYES, MB_ICONWARNING, MB_SETFOREGROUND, MB_YESNO,
+    SW_SHOWNORMAL, WS_EX_TOPMOST,
 };
 
 const AUTOSTART_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -485,6 +487,33 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
     result
 }
 
+fn read_hkcu_dword(subkey: &str, value_name: &str) -> Option<u32> {
+    let subkey_w = to_wide(subkey);
+    let value_w = to_wide(value_name);
+    let mut hkey: HKEY = ptr::null_mut();
+    let mut reg_type = 0u32;
+    let mut value = 0u32;
+    let mut byte_len = size_of::<u32>() as u32;
+    // SAFETY: The key is opened read-only and closed again, and `byte_len` says how much room
+    // `value` has.
+    let status = unsafe {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, subkey_w.as_ptr(), 0, KEY_READ, &mut hkey) != 0 {
+            return None;
+        }
+        let status = RegQueryValueExW(
+            hkey,
+            value_w.as_ptr(),
+            ptr::null(),
+            &mut reg_type,
+            ptr::from_mut(&mut value).cast(),
+            &mut byte_len,
+        );
+        RegCloseKey(hkey);
+        status
+    };
+    (status == 0 && reg_type == REG_DWORD).then_some(value)
+}
+
 fn read_hkcu_string(subkey: &str, value_name: &str) -> Option<String> {
     let subkey_w = to_wide(subkey);
     let value_w = to_wide(value_name);
@@ -655,6 +684,26 @@ pub fn report_missing_webview() {
     if answer == IDYES {
         let _ = open_path_in_shell("https://go.microsoft.com/fwlink/p/?LinkId=2124703");
     }
+}
+
+/// CS2 hides the cursor while the player looks around and shows it over the buy menu and every
+/// other menu.
+pub fn cursor_is_visible() -> bool {
+    // SAFETY: `CURSORINFO` is plain data, filled in by the call after `cbSize` says how big it is.
+    unsafe {
+        let mut info: CURSORINFO = std::mem::zeroed();
+        info.cbSize = size_of::<CURSORINFO>() as u32;
+        GetCursorInfo(&mut info) != 0 && info.flags & CURSOR_SHOWING != 0 && !info.hCursor.is_null()
+    }
+}
+
+/// The player's own keys in CS2, or the usual ones if the files are not there. Reads the settings
+/// only, never the game itself, and changes nothing.
+pub fn player_game_config() -> GameConfig {
+    let player = read_hkcu_dword(r"Software\Valve\Steam\ActiveProcess", "ActiveUser");
+    read_hkcu_string(r"Software\Valve\Steam", "SteamPath")
+        .and_then(|steam| read_game_config(Path::new(&steam), player))
+        .unwrap_or_default()
 }
 
 /// Finds a visible top-level window belonging to `cs2.exe` using `EnumWindows` and

@@ -132,7 +132,7 @@ impl InputBackend for StubInputBackend {
     fn mouse_up(&self, _button: MouseButton) -> Result<(), String> {
         Ok(())
     }
-    fn apply_blocked_key_mask(&self, _mask: u64) -> Result<(), String> {
+    fn apply_blocked_key_mask(&self, _mask: u128) -> Result<(), String> {
         Ok(())
     }
     fn set_all_input_blocked(&self, _blocked: bool) -> Result<(), String> {
@@ -147,7 +147,7 @@ impl InputBackend for StubInputBackend {
     fn set_lmb_release_blocked(&self, _blocked: bool) -> Result<(), String> {
         Ok(())
     }
-    fn set_movement_swapped(&self, _swapped: bool) -> Result<(), String> {
+    fn set_movement_swapped(&self, _keys: Option<[KeyCode; 4]>) -> Result<(), String> {
         Ok(())
     }
     fn set_space_watched(&self, _watched: bool) {}

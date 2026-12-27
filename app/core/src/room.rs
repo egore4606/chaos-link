@@ -8,7 +8,8 @@ use uuid::Uuid;
 use crate::effects::{all_effect_definitions, clean_message, definition_for};
 use crate::guard::ConnectionGuard;
 use crate::models::{
-    BlockEntry, EffectConfig, EffectConfigPatch, EffectId, EffectView, GuestInfo, JournalEntry,
+    BlockEntry, BuySettings, EffectConfig, EffectConfigPatch, EffectId, EffectView, GuestInfo,
+    JournalEntry,
 };
 use crate::{DEFAULT_EXECUTION_LEAD_MS, MAX_CONTROLLERS, MAX_JOURNAL_ENTRIES, MAX_SNAPSHOT_EVENTS};
 
@@ -33,6 +34,8 @@ pub struct AcceptedTrigger {
     pub execute_at: i64,
     /// What the friend wrote, only for the `message` effect.
     pub text: Option<String>,
+    /// What the friend picked, only for the `special_buy` effect.
+    pub items: Vec<u8>,
 }
 
 /// What the host can do from a phone.
@@ -429,6 +432,18 @@ impl RoomCoordinator {
         raw_text: Option<&str>,
         now_ms: i64,
     ) -> Result<AcceptedTrigger, RejectedTrigger> {
+        self.trigger(guest_id, raw_effect_id, raw_text, &[], now_ms)
+    }
+
+    /// Like [`Self::trigger_with_text`], with the items for the `special_buy` effect.
+    pub fn trigger(
+        &self,
+        guest_id: &str,
+        raw_effect_id: &str,
+        raw_text: Option<&str>,
+        raw_items: &[u8],
+        now_ms: i64,
+    ) -> Result<AcceptedTrigger, RejectedTrigger> {
         let Some(effect_id) = EffectId::parse(raw_effect_id) else {
             return Err(RejectedTrigger {
                 effect_id: raw_effect_id.to_string(),
@@ -450,6 +465,18 @@ impl RoomCoordinator {
             },
             _ => None,
         };
+        let items = if effect_id == EffectId::SpecialBuy {
+            BuySettings::clean_order(raw_items)
+        } else {
+            Vec::new()
+        };
+        if effect_id == EffectId::SpecialBuy && items.is_empty() {
+            return Err(RejectedTrigger {
+                effect_id: effect_id.as_str().to_string(),
+                code: "items_required",
+                message: "Выберите, что купить",
+            });
+        }
         let def = definition_for(effect_id);
         let (accepted, targets, snapshot) = {
             let mut state = self.lock();
@@ -536,6 +563,7 @@ impl RoomCoordinator {
                 seed,
                 execute_at,
                 text,
+                items,
             };
             let snapshot = Self::snapshots_locked(&state, now_ms);
             let targets = Self::targets_locked(&state);
