@@ -1,0 +1,22 @@
+name: Вопрос
+description: Задать вопрос по установке, настройке или использованию Chaos Link
+title: "[Вопрос]: "
+labels: ["type: question", "status: needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: Перед отправкой проверьте [README](https://github.com/egore4606/chaos-link#readme) и [SUPPORT.md](https://github.com/egore4606/chaos-link/blob/main/SUPPORT.md). Не публикуйте ссылки комнат, ключи доступа, имена пользователей или личные файлы.
+  - type: textarea
+    id: question
+    attributes:
+      label: Ваш вопрос
+      description: Опишите, что вы хотите сделать и что именно непонятно.
+    validations:
+      required: true
+  - type: input
+    id: context
+    attributes:
+      label: Окружение (если применимо)
+      description: Версия Windows, релиз Chaos Link или браузер
+    validations:
+      required: false
