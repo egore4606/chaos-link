@@ -57,6 +57,7 @@ struct ClientMessage {
     effect_id: Option<String>,
     client_time: Option<i64>,
     text: Option<String>,
+    items: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -382,10 +383,11 @@ fn handle_guest_message(
                 send_error(tx, "unsupported_message", "Команда не поддерживается");
                 return;
             };
-            match ctx.coordinator.trigger_with_text(
+            match ctx.coordinator.trigger(
                 guest_id,
                 effect_id,
                 msg.text.as_deref(),
+                msg.items.as_deref().unwrap_or_default(),
                 now_unix_ms(),
             ) {
                 Ok(accepted) => {

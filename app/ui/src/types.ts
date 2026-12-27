@@ -26,6 +26,7 @@ export type EffectId =
   | 'spam_rmb'
   | 'silent_reload'
   | 'random_buy'
+  | 'special_buy'
 
 export interface EffectConfig {
   enabled: boolean

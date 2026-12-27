@@ -32,6 +32,9 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use tokio::sync::Mutex as AsyncMutex;
 use uuid::Uuid;
 
+/// What the host gets when trying `special_buy` alone: armor and a flash.
+const TEST_PURCHASE: [u8; 2] = [11, 51];
+
 use crate::platform::{
     detect_elevated_foreground, detect_exclusive_fullscreen, detect_os_language,
     find_legacy_inno_install, launch_elevated_self, launch_installer, open_path_in_shell,
@@ -570,6 +573,7 @@ impl AppController {
                     &sounds_dir,
                     epoch,
                     message.as_ref(),
+                    &accepted.items,
                 )
                 .await;
             ctrl.logger.log_line(
@@ -862,6 +866,7 @@ impl AppController {
                     &sounds_dir,
                     epoch,
                     Some(&message),
+                    &TEST_PURCHASE,
                 )
                 .await;
             let def = definition_for(effect_id);

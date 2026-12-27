@@ -3,7 +3,7 @@ use chaos_link_core::hotkey::HotkeySpec;
 use chaos_link_core::models::HotkeyStatus;
 use std::mem::size_of;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
 use windows_sys::Win32::Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
@@ -26,9 +26,10 @@ use windows_sys::Win32::UI::Input::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
     PostMessageW, PostQuitMessage, RegisterClassExW, SetWindowsHookExW, TranslateMessage,
-    UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLKHF_UP, MSG, MSLLHOOKSTRUCT,
-    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_DESTROY, WM_HOTKEY, WM_INPUT, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WNDCLASSEXW,
+    UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, LLKHF_UP, MSG,
+    MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_DESTROY, WM_HOTKEY, WM_INPUT,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSEXW,
 };
 
 use crate::win32::input::{make_key_input, make_mouse_move};
@@ -55,7 +56,10 @@ const WM_APP_SYNC_HOOKS: u32 = WM_APP + 1;
 const WM_APP_UPDATE_HOTKEY: u32 = WM_APP + 2;
 const WM_APP_SHUTDOWN: u32 = WM_APP + 3;
 
-static BLOCKED_KEY_MASK: AtomicU64 = AtomicU64::new(0);
+/// Bits of the keys that effects take away from the player, in two halves.
+static BLOCKED_KEYS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+/// Bits of the keys that this app holds down.
+static OUR_KEYS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 /// The player can only watch: every key and every mouse event is dropped.
 static BLOCK_ALL_INPUT: AtomicBool = AtomicBool::new(false);
 /// Mouse buttons and the wheel are dropped, moving the mouse still works.
@@ -64,8 +68,10 @@ static LOCK_WEAPON: AtomicBool = AtomicBool::new(false);
 static WATCHING_RAW_MOUSE: AtomicBool = AtomicBool::new(false);
 static BLOCK_LMB_RELEASE: AtomicBool = AtomicBool::new(false);
 static SWAP_MOVEMENT: AtomicBool = AtomicBool::new(false);
-/// Movement keys the swap is holding down in the game in place of the ones the player holds.
-static SWAPPED_DOWN: AtomicU64 = AtomicU64::new(0);
+/// The player's keys for forward, back, left and right, as places in `KeyCode::ALL`.
+static MOVEMENT: [AtomicU8; 4] = [const { AtomicU8::new(0) }; 4];
+/// Which of them the swap is holding down in the game in place of the ones the player holds.
+static SWAPPED_DOWN: AtomicU8 = AtomicU8::new(0);
 static WATCH_SPACE: AtomicBool = AtomicBool::new(false);
 static SPACE_DOWN: AtomicBool = AtomicBool::new(false);
 static SPACE_PRESSES: AtomicU32 = AtomicU32::new(0);
@@ -87,9 +93,29 @@ static THREAD_SHARED: Mutex<Option<Arc<HookThreadShared>>> = Mutex::new(None);
 static ACTIVE_KB_HOOK: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE_MS_HOOK: AtomicUsize = AtomicUsize::new(0);
 
+fn store_keys(halves: &[AtomicU64; 2], mask: u128) {
+    halves[0].store(mask as u64, Ordering::Release);
+    halves[1].store((mask >> 64) as u64, Ordering::Release);
+}
+
+fn load_keys(halves: &[AtomicU64; 2]) -> u128 {
+    u128::from(halves[0].load(Ordering::Acquire))
+        | u128::from(halves[1].load(Ordering::Acquire)) << 64
+}
+
+/// Tells the hook which keys this app holds down.
+pub(super) fn set_our_keys(mask: u128) {
+    store_keys(&OUR_KEYS, mask);
+}
+
+/// The movement key at a place in `MOVEMENT`.
+fn movement_key(place: usize) -> KeyCode {
+    KeyCode::ALL[usize::from(MOVEMENT[place].load(Ordering::Acquire))]
+}
+
 /// Immediately zeroes all hook block atomics (lock-free, safe even from panic handlers).
 pub fn clear_all_hook_masks_immediately() {
-    BLOCKED_KEY_MASK.store(0, Ordering::Release);
+    store_keys(&BLOCKED_KEYS, 0);
     BLOCK_ALL_INPUT.store(false, Ordering::Release);
     BLOCK_LMB_RELEASE.store(false, Ordering::Release);
     LOCK_WEAPON.store(false, Ordering::Release);
@@ -154,7 +180,9 @@ fn undo_raw_mouse_move(lparam: LPARAM) {
 }
 
 fn send_key(key: KeyCode, up: bool) {
-    let input = make_key_input(key, up);
+    let Some(input) = make_key_input(key, up) else {
+        return;
+    };
     // SAFETY: `input` is a fully initialized `INPUT` that outlives this synchronous call.
     unsafe {
         SendInput(1, &input, size_of::<INPUT>() as i32);
@@ -165,37 +193,21 @@ fn send_key(key: KeyCode, up: bool) {
 fn stop_movement_swap() {
     SWAP_MOVEMENT.store(false, Ordering::Release);
     let held = SWAPPED_DOWN.swap(0, Ordering::AcqRel);
-    for key in [KeyCode::W, KeyCode::A, KeyCode::S, KeyCode::D] {
-        if held & key.bit() != 0 {
-            send_key(key, true);
+    for place in 0..MOVEMENT.len() {
+        if held & (1 << place) != 0 {
+            send_key(movement_key(place), true);
         }
     }
 }
 
 fn keycode_from_hook(kb: &KBDLLHOOKSTRUCT) -> Option<KeyCode> {
-    if let Some(code) = KeyCode::from_scan_code((kb.scanCode & 0xFF) as u16) {
-        return Some(code);
-    }
-    match kb.vkCode {
-        0x31 => Some(KeyCode::Num1),
-        0x32 => Some(KeyCode::Num2),
-        0x33 => Some(KeyCode::Num3),
-        0x34 => Some(KeyCode::Num4),
-        0x35 => Some(KeyCode::Num5),
-        0x51 => Some(KeyCode::Q),
-        0x57 => Some(KeyCode::W),
-        0x45 => Some(KeyCode::E),
-        0x52 => Some(KeyCode::R),
-        0x41 => Some(KeyCode::A),
-        0x53 => Some(KeyCode::S),
-        0x44 => Some(KeyCode::D),
-        0x47 => Some(KeyCode::G),
-        0x42 => Some(KeyCode::B),
-        0x20 => Some(KeyCode::Space),
-        0xA0 => Some(KeyCode::LShift),
-        0xA1 => Some(KeyCode::RShift),
-        _ => None,
-    }
+    let extended = if kb.flags & LLKHF_EXTENDED != 0 {
+        0xE000
+    } else {
+        0
+    };
+    KeyCode::from_scan_code((kb.scanCode & 0xFF) as u16 | extended)
+        .or_else(|| KeyCode::from_virtual_key(kb.vkCode as u16))
 }
 
 fn modifier_of(vk: u32) -> u32 {
@@ -214,14 +226,16 @@ fn is_key_down(vk: u16) -> bool {
 }
 
 /// Effects must never swallow a key that belongs to the emergency stop: modifiers always pass,
-/// the main key passes while any modifier is held. Ctrl is blocked only while the "crouch" effect
-/// itself holds it down, which Windows counts as held.
+/// the main key passes while any modifier is held. A modifier is blocked only while an effect
+/// itself holds it down, like "crouch" does with Ctrl, which Windows counts as held.
 fn belongs_to_emergency_stop(vk: u16) -> bool {
-    let ctrl = matches!(vk, VK_CONTROL | VK_LCONTROL | VK_RCONTROL);
-    if ctrl && BLOCKED_KEY_MASK.load(Ordering::Acquire) & KeyCode::LCtrl.bit() != 0 {
+    let modifier = modifier_of(u32::from(vk)) != 0;
+    if modifier
+        && KeyCode::from_virtual_key(vk).is_some_and(|key| load_keys(&OUR_KEYS) & key.bit() != 0)
+    {
         return false;
     }
-    ctrl || matches!(vk, VK_SHIFT | VK_LSHIFT | VK_RSHIFT)
+    modifier
         || (u32::from(vk) == HOTKEY_VK.load(Ordering::Acquire)
             && [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN]
                 .into_iter()
@@ -241,7 +255,7 @@ unsafe extern "system" fn keyboard_hook_proc(
         // Never swallow our own injected input.
         let is_ours = (kb.flags & LLKHF_INJECTED) != 0 && kb.dwExtraInfo == CHAOS_EXTRA_INFO;
         if !is_ours {
-            let mask = BLOCKED_KEY_MASK.load(Ordering::Acquire);
+            let mask = load_keys(&BLOCKED_KEYS);
             let blocked =
                 mask != 0 && keycode_from_hook(kb).is_some_and(|key| (mask & key.bit()) != 0);
             let up = (kb.flags & LLKHF_UP) != 0;
@@ -281,13 +295,17 @@ unsafe extern "system" fn keyboard_hook_proc(
             }
             if SWAP_MOVEMENT.load(Ordering::Acquire) && !belongs_to_emergency_stop(kb.vkCode as u16)
             {
-                if let Some(other) = keycode_from_hook(kb).and_then(KeyCode::opposite) {
+                let place = keycode_from_hook(kb)
+                    .and_then(|key| (0..MOVEMENT.len()).find(|place| movement_key(*place) == key));
+                if let Some(place) = place {
+                    // Forward and back stand next to each other, and so do left and right.
+                    let other = place ^ 1;
                     if up {
-                        SWAPPED_DOWN.fetch_and(!other.bit(), Ordering::AcqRel);
+                        SWAPPED_DOWN.fetch_and(!(1 << other), Ordering::AcqRel);
                     } else {
-                        SWAPPED_DOWN.fetch_or(other.bit(), Ordering::AcqRel);
+                        SWAPPED_DOWN.fetch_or(1 << other, Ordering::AcqRel);
                     }
-                    send_key(other, up);
+                    send_key(movement_key(other), up);
                     return 1;
                 }
             }
@@ -310,6 +328,10 @@ unsafe extern "system" fn mouse_hook_proc(n_code: i32, wparam: WPARAM, lparam: L
             if wparam != WM_MOUSEMOVE as usize && LOCK_WEAPON.load(Ordering::Acquire) {
                 return 1;
             }
+            let mask = load_keys(&BLOCKED_KEYS);
+            if mask != 0 && button_from_hook(wparam, ms).is_some_and(|key| mask & key.bit() != 0) {
+                return 1;
+            }
             if wparam == WM_LBUTTONUP as usize && BLOCK_LMB_RELEASE.load(Ordering::Acquire) {
                 return 1;
             }
@@ -319,9 +341,24 @@ unsafe extern "system" fn mouse_hook_proc(n_code: i32, wparam: WPARAM, lparam: L
     unsafe { CallNextHookEx(ptr::null_mut(), n_code, wparam, lparam) }
 }
 
+/// A mouse button or a turn of the wheel that an action of the game may be bound to.
+fn button_from_hook(wparam: WPARAM, ms: &MSLLHOOKSTRUCT) -> Option<KeyCode> {
+    let high = (ms.mouseData >> 16) as u16;
+    match wparam as u32 {
+        WM_LBUTTONDOWN | WM_LBUTTONUP => Some(KeyCode::Mouse1),
+        WM_RBUTTONDOWN | WM_RBUTTONUP => Some(KeyCode::Mouse2),
+        WM_MBUTTONDOWN | WM_MBUTTONUP => Some(KeyCode::Mouse3),
+        WM_XBUTTONDOWN | WM_XBUTTONUP if high == 1 => Some(KeyCode::Mouse4),
+        WM_XBUTTONDOWN | WM_XBUTTONUP => Some(KeyCode::Mouse5),
+        WM_MOUSEWHEEL if (high as i16) > 0 => Some(KeyCode::WheelUp),
+        WM_MOUSEWHEEL => Some(KeyCode::WheelDown),
+        _ => None,
+    }
+}
+
 fn sync_low_level_hooks(hmodule: HINSTANCE) {
     let want_kb = BLOCK_ALL_INPUT.load(Ordering::Acquire)
-        || BLOCKED_KEY_MASK.load(Ordering::Acquire) != 0
+        || load_keys(&BLOCKED_KEYS) != 0
         || SWAP_MOVEMENT.load(Ordering::Acquire)
         || WATCH_SPACE.load(Ordering::Acquire);
     let cur_kb = ACTIVE_KB_HOOK.load(Ordering::Acquire) as HHOOK;
@@ -347,7 +384,10 @@ fn sync_low_level_hooks(hmodule: HINSTANCE) {
 
     let want_ms = BLOCK_ALL_INPUT.load(Ordering::Acquire)
         || BLOCK_LMB_RELEASE.load(Ordering::Acquire)
-        || LOCK_WEAPON.load(Ordering::Acquire);
+        || LOCK_WEAPON.load(Ordering::Acquire)
+        || KeyCode::ALL
+            .iter()
+            .any(|key| key.is_mouse() && load_keys(&BLOCKED_KEYS) & key.bit() != 0);
     let cur_ms = ACTIVE_MS_HOOK.load(Ordering::Acquire) as HHOOK;
     if want_ms && cur_ms.is_null() {
         // SAFETY: Installing a `WH_MOUSE_LL` hook on this dedicated message-loop thread.
@@ -641,8 +681,8 @@ impl HookService {
         }
     }
 
-    pub fn set_blocked_key_mask(&self, mask: u64) {
-        BLOCKED_KEY_MASK.store(mask, Ordering::Release);
+    pub fn set_blocked_key_mask(&self, mask: u128) {
+        store_keys(&BLOCKED_KEYS, mask);
         self.post(WM_APP_SYNC_HOOKS);
     }
 
@@ -675,8 +715,11 @@ impl HookService {
         self.post(WM_APP_SYNC_HOOKS);
     }
 
-    pub fn set_movement_swapped(&self, swapped: bool) {
-        if swapped {
+    pub fn set_movement_swapped(&self, keys: Option<[KeyCode; 4]>) {
+        if let Some(keys) = keys {
+            for (place, key) in MOVEMENT.iter().zip(keys) {
+                place.store(key as u8, Ordering::Release);
+            }
             SWAP_MOVEMENT.store(true, Ordering::Release);
         } else {
             stop_movement_swap();

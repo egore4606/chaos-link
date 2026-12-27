@@ -8,6 +8,16 @@
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-27
+
+### Добавлено
+- «Специальная закупка»: друг сам выбирает, что купить.
+- Программа берёт клавиши игрока из настроек CS2.
+
+### Исправлено
+- «Случайная закупка» работает и при открытом меню закупки, а если меню не открылось, не меняет оружие.
+- «Шаги за спиной»: звуки больше не накладываются друг на друга.
+
 ## [1.1.0] - 2026-12-27
 
 ### Добавлено
@@ -85,7 +95,8 @@
 ### Добавлено
 - Первый установщик Windows (`ChaosLink-Setup.exe`) для добровольной локальной установки без автозапуска и скрытых служб.
 
-[Unreleased]: https://github.com/egore4606/chaos-link/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/egore4606/chaos-link/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/egore4606/chaos-link/releases/tag/v1.2.0
 [1.1.0]: https://github.com/egore4606/chaos-link/releases/tag/v1.1.0
 [1.0.2]: https://github.com/egore4606/chaos-link/releases/tag/v1.0.2
 [1.0.1]: https://github.com/egore4606/chaos-link/releases/tag/v1.0.1

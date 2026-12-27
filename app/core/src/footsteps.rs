@@ -7,6 +7,12 @@ use rand::{Rng, SeedableRng};
 pub const FOOTSTEP_RATE: u32 = 44_100;
 /// Running step pace in CS2.
 const PACE_SECONDS: f32 = 0.33;
+/// How much the pace varies either way.
+const PACE_JITTER_SECONDS: f32 = 0.025;
+/// The recordings ring on for up to a second. Each step fades out before the next one starts, or
+/// it would sound like several people.
+const STEP_SECONDS: f32 = PACE_SECONDS - PACE_JITTER_SECONDS - 0.005;
+const FADE_SECONDS: f32 = 0.1;
 /// Short offset so the first step is audible right away.
 const FIRST_STEP_SECONDS: f32 = 0.015;
 /// Maximum arrival delay between ears for a sound to the side (~0.6 ms).
@@ -34,30 +40,12 @@ enum Motion {
 
 #[derive(Clone, Copy, Debug)]
 struct Visit {
-    surface: usize,
     side: Side,
     distance: Distance,
     motion: Motion,
     steps: usize,
     pause: f32,
     pass_dir: f32,
-}
-
-fn pick_surface(rng: &mut StdRng, count: usize, prev: Option<usize>) -> usize {
-    if count <= 1 {
-        return 0;
-    }
-    match prev {
-        None => rng.gen_range(0..count),
-        Some(last) => {
-            let pick = rng.gen_range(0..count - 1);
-            if pick >= last {
-                pick + 1
-            } else {
-                pick
-            }
-        }
-    }
 }
 
 fn pick_side(rng: &mut StdRng, visit_idx: usize, prev: Option<Side>) -> Side {
@@ -114,13 +102,7 @@ fn pick_distance(rng: &mut StdRng, visit_idx: usize, prev: Option<Distance>) -> 
     choices[rng.gen_range(0..2)]
 }
 
-fn next_visit(
-    rng: &mut StdRng,
-    visit_idx: usize,
-    surface_count: usize,
-    prev: Option<Visit>,
-) -> Visit {
-    let surface = pick_surface(rng, surface_count, prev.map(|v| v.surface));
+fn next_visit(rng: &mut StdRng, visit_idx: usize, prev: Option<Visit>) -> Visit {
     let side = pick_side(rng, visit_idx, prev.map(|v| v.side));
     let distance = pick_distance(rng, visit_idx, prev.map(|v| v.distance));
     let motion = if rng.gen_bool(0.6) {
@@ -140,7 +122,6 @@ fn next_visit(
     };
     let pass_dir = if rng.gen_bool(0.5) { 1.0 } else { -1.0 };
     Visit {
-        surface,
         side,
         distance,
         motion,
@@ -196,7 +177,10 @@ fn add_step(out: &mut [f32], frames: usize, step: &[f32], start: usize, closenes
 
     let mut lp_left = 0.0_f32;
     let mut lp_right = 0.0_f32;
-    for (i, &sample) in step.iter().enumerate() {
+    let length = (STEP_SECONDS * FOOTSTEP_RATE as f32) as usize;
+    let fade = FADE_SECONDS * FOOTSTEP_RATE as f32;
+    for (i, &sample) in step.iter().take(length).enumerate() {
+        let sample = sample * ((length - i) as f32 / fade).min(1.0);
         lp_left += (sample - lp_left) * left_alpha;
         lp_right += (sample - lp_right) * right_alpha;
 
@@ -219,7 +203,8 @@ struct VisitSpan {
 }
 
 /// Mixes grouped mono step recordings into a stereo track of short visits from behind.
-/// Each visit picks one surface, side, and distance, then moves closer or passes across.
+/// It is always one person: the surface stays the same and steps never overlap. Each visit picks a
+/// side and a distance, then moves closer or passes across.
 pub fn mix_footsteps(surfaces: &[Vec<Vec<f32>>], seconds: f32, seed: u64) -> Vec<f32> {
     mix_internal(surfaces, seconds, seed).0
 }
@@ -264,13 +249,13 @@ fn mix_track(surfaces: &[Vec<Vec<f32>>], seconds: f32, seed: u64) -> (Vec<f32>, 
     }
 
     let mut rng = StdRng::seed_from_u64(seed);
+    let bank = &usable[rng.gen_range(0..usable.len())];
     let mut at = FIRST_STEP_SECONDS;
     let mut prev_visit: Option<Visit> = None;
     let mut visit_idx = 0usize;
 
     while at < seconds {
-        let visit = next_visit(&mut rng, visit_idx, usable.len(), prev_visit);
-        let bank = &usable[visit.surface];
+        let visit = next_visit(&mut rng, visit_idx, prev_visit);
         let mut prev_step = usize::MAX;
         #[cfg(test)]
         let visit_start = at;
@@ -294,7 +279,7 @@ fn mix_track(surfaces: &[Vec<Vec<f32>>], seconds: f32, seed: u64) -> (Vec<f32>, 
             let start = (at * FOOTSTEP_RATE as f32) as usize;
             add_step(&mut out, frames, bank[pick], start, closeness, pan);
 
-            at += PACE_SECONDS + rng.gen_range(-0.025..0.025);
+            at += PACE_SECONDS + rng.gen_range(-PACE_JITTER_SECONDS..PACE_JITTER_SECONDS);
         }
 
         #[cfg(test)]
@@ -372,7 +357,7 @@ mod tests {
     }
 
     #[test]
-    fn sides_and_surfaces_alternate_and_near_is_louder_than_far() {
+    fn sides_alternate_and_near_is_louder_than_far() {
         let surfaces = vec![
             vec![synthetic_step(0.06), synthetic_step(0.07)],
             vec![synthetic_step(0.11), synthetic_step(0.12)],
@@ -389,7 +374,6 @@ mod tests {
             assert_eq!(spans[1].visit.distance, Distance::Far);
 
             for pair in spans.windows(2) {
-                assert_ne!(pair[0].visit.surface, pair[1].visit.surface);
                 assert_ne!(pair[0].visit.side, pair[1].visit.side);
             }
 
@@ -410,7 +394,7 @@ mod tests {
     }
 
     #[test]
-    fn long_track_never_repeats_side_or_surface_and_is_deterministic() {
+    fn long_track_never_repeats_a_side_and_is_deterministic() {
         let surfaces = vec![
             vec![synthetic_step(0.05)],
             vec![synthetic_step(0.10)],
@@ -421,9 +405,40 @@ mod tests {
         assert_eq!(a, b);
         assert!(spans.len() >= 5);
         for pair in spans.windows(2) {
-            assert_ne!(pair[0].visit.surface, pair[1].visit.surface);
             assert_ne!(pair[0].visit.side, pair[1].visit.side);
         }
         assert!(a.iter().all(|s| s.abs() <= 1.0));
+    }
+
+    /// The recordings here ring on for a second, much longer than the pace.
+    #[test]
+    fn only_one_step_sounds_at_a_time_and_the_surface_stays() {
+        let rate = FOOTSTEP_RATE as usize;
+        let step = vec![1.0_f32; rate];
+        for seed in 0..16 {
+            let (track, spans) = mix_internal(&[vec![step.clone()]], 7.0, seed);
+            for span in spans {
+                // Before each following step it is quiet for a moment.
+                let from = (span.start * FOOTSTEP_RATE as f32) as usize;
+                let to = (span.end * FOOTSTEP_RATE as f32) as usize;
+                let mut quiet = 0;
+                let mut was_quiet = true;
+                for frame in from..to.min(track.len() / 2) {
+                    let now = track[frame * 2] == 0.0 && track[frame * 2 + 1] == 0.0;
+                    if now && !was_quiet {
+                        quiet += 1;
+                    }
+                    was_quiet = now;
+                }
+                if span.end < 7.0 {
+                    assert_eq!(quiet, span.visit.steps, "seed {seed}");
+                }
+            }
+        }
+        let two = vec![vec![vec![0.0_f32; rate]], vec![step]];
+        let silent = (0..16)
+            .filter(|seed| mix_footsteps(&two, 7.0, *seed).iter().all(|s| *s == 0.0))
+            .count();
+        assert!((1..16).contains(&silent), "one press uses one surface");
     }
 }

@@ -42,7 +42,7 @@ impl InputBackend for NoopBackend {
     fn mouse_up(&self, _button: MouseButton) -> Result<(), String> {
         Ok(())
     }
-    fn apply_blocked_key_mask(&self, _mask: u64) -> Result<(), String> {
+    fn apply_blocked_key_mask(&self, _mask: u128) -> Result<(), String> {
         Ok(())
     }
     fn set_all_input_blocked(&self, _blocked: bool) -> Result<(), String> {
@@ -57,7 +57,7 @@ impl InputBackend for NoopBackend {
     fn set_lmb_release_blocked(&self, _blocked: bool) -> Result<(), String> {
         Ok(())
     }
-    fn set_movement_swapped(&self, _swapped: bool) -> Result<(), String> {
+    fn set_movement_swapped(&self, _keys: Option<[KeyCode; 4]>) -> Result<(), String> {
         Ok(())
     }
     fn set_space_watched(&self, _watched: bool) {}
@@ -181,6 +181,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             switch_ms: 5,
             click_ms: 5,
             menu_ms: 5,
+            menu_limit_ms: 1,
             tap_hold_ms: 5,
             knife_hold_ms: 10,
             min_timed_ms: 20,
@@ -228,6 +229,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         &PathBuf::new(),
                         epoch,
                         message.as_ref(),
+                        &accepted.items,
                     )
                     .await;
                 coord.record_effect_result(

@@ -82,7 +82,7 @@ export const en: Dictionary = {
     items: [
       ['Friends get your keyboard', 'Anyone with the link presses keys and moves the mouse on this computer. Only give it to people you know.'],
       ['Expect flashes and loud sounds', 'If bright light is a problem for you, turn off “White flash” and “Jumpscare” on the Effects tab before opening the room.'],
-      ['Play private matches', 'The app presses keys through Windows and never touches the game’s files or memory. Still, the anti-cheat decides, and nobody can promise for it.'],
+      ['Play private matches', 'The app presses keys through Windows. It reads your keys from the CS2 settings, but never changes the game’s files or touches its memory. Still, the anti-cheat decides, and nobody can promise for it.'],
     ],
     stop: 'Too much fun?',
     stopText: 'This shortcut releases every key, clears the screen and pauses the room. It works on top of the game.',
@@ -166,7 +166,7 @@ export const en: Dictionary = {
   effects: {
     names: {
       jump: 'Jump', hold_ctrl: 'Crouch', block_wasd: 'Block WASD', reload: 'Reload', silent_reload: 'Silent reload', knife: 'Pull out the knife',
-      pistol: 'Pull out the pistol', drop_weapon: 'Drop the weapon', random_buy: 'Random buy', block_lmb: 'Hold left click',
+      pistol: 'Pull out the pistol', drop_weapon: 'Drop the weapon', random_buy: 'Random buy', special_buy: 'Special buy', block_lmb: 'Hold left click',
       spam_lmb: 'Spam left click', spam_rmb: 'Spam right click', grenade_feet: 'Grenade at your feet', mouse_jerk: 'Jerk the aim',
       flash: 'White flash', screamer: 'Jumpscare', swap_wasd: 'Drunk legs', fake_ad: 'Junk ad', roach: 'Cockroach',
       keyhole: 'Keyhole', message: 'Message', footsteps: 'Footsteps behind you',
@@ -181,6 +181,7 @@ export const en: Dictionary = {
       pistol: 'Your weapon becomes a pistol. Needs CS2 to be running.',
       drop_weapon: 'First takes your main weapon (or pistol if you have none) and drops it at your feet. Holding a knife no longer saves it.',
       random_buy: 'Opens the buy menu and buys something random from what you allowed. Works only in the buy zone during buy time.',
+      special_buy: 'A friend picks up to 8 items and the app buys them. Works only in the buy zone during buy time. Trying it on yourself buys armor and a flash.',
       block_lmb: 'The left mouse button is held and will not let go.',
       spam_lmb: 'The left mouse button clicks very fast by itself.',
       spam_rmb: 'The right mouse button clicks very fast by itself.',

@@ -83,7 +83,7 @@ Authoritative source: `app/ui/src/types.ts` (mirrors `app/core/src/models.rs` wi
 ### Core Enums & Unions
 
 - `Language`: `'ru' | 'en'`
-- `EffectId`: `'knife' | 'reload' | 'jump' | 'drop_weapon' | 'mouse_jerk' | 'hold_ctrl' | 'block_wasd' | 'block_lmb' | 'grenade_feet' | 'flash' | 'screamer' | 'fake_ad' | 'roach' | 'swap_wasd' | 'keyhole' | 'message' | 'footsteps' | 'pistol' | 'spam_lmb' | 'spam_rmb' | 'silent_reload' | 'random_buy'`
+- `EffectId`: `'knife' | 'reload' | 'jump' | 'drop_weapon' | 'mouse_jerk' | 'hold_ctrl' | 'block_wasd' | 'block_lmb' | 'grenade_feet' | 'flash' | 'screamer' | 'fake_ad' | 'roach' | 'swap_wasd' | 'keyhole' | 'message' | 'footsteps' | 'pistol' | 'spam_lmb' | 'spam_rmb' | 'silent_reload' | 'random_buy' | 'special_buy'`
 - `RoomStep`: `'starting_server' | 'starting_tunnel' | 'registering_room' | 'reconnecting_tunnel' | 're_registering_room'`
 - `RoomStatus`:
   - `{ kind: 'stopped' }`
@@ -105,7 +105,7 @@ export interface AppState {
   invitation: InvitationInfo          // invitationUrl, adminUrl, roomCode, localRoom, guestPassword, tunnelUrl
   guests: GuestInfo[]                 // id, name, joinedAt, lastActionAt, lastActionEffectId, blockedUntil, blockedPermanently, isAdmin (the host's phone)
   activeBlocks: BlockEntry[]          // id, name, hasAddressBlock, blockedUntil, blockedPermanently
-  effects: EffectView[]               // all 22 effects: config + supportsDuration/bounds + nextAvailableAt + activeUntil
+  effects: EffectView[]               // all 23 effects: config + supportsDuration/bounds + nextAvailableAt + activeUntil
   pendingTest: PendingTestInfo | null // { effectId, executeAt } during 3-second countdown
   journal: JournalEntry[]             // newest-first, up to 500 entries
   settings: AppSettings               // persisted non-secret settings
@@ -140,11 +140,17 @@ All timestamps (`serverTime`, `nextAvailableAt`, `activeUntil`, `blockedUntil`, 
 
 ## The host's phone
 
-The website opens a WebSocket with `role=admin` and authorizes with the host's own secret, never with the friends' password. Snapshots for this role carry an extra `admin` part: `effects` (all 22 with settings), `blocks`, `invitationUrl` and `warning` (`gameIsElevated`, `exclusiveFullscreen` or `null`). Friends never receive it.
+The website opens a WebSocket with `role=admin` and authorizes with the host's own secret, never with the friends' password. Snapshots for this role carry an extra `admin` part: `effects` (all 23 with settings), `blocks`, `invitationUrl` and `warning` (`gameIsElevated`, `exclusiveFullscreen` or `null`). Friends never receive it.
 
 Commands are `{ type: 'admin', action, … }`: `pause { paused }`, `stop`, `block { userId, seconds }`, `unblock { blockId }`, `effect { effectId, enabled?, cooldownSeconds?, durationSeconds? }`. From any other role they are refused with `admin_required`.
 
 The `message` effect needs `{ type: 'trigger', effectId: 'message', text }`. The text is reduced to one line of at most 80 characters without control and direction characters; an empty one is refused with `text_required`.
+
+The `special_buy` effect needs `{ type: 'trigger', effectId: 'special_buy', items: [42, 51] }`: cells of the buy menu as column * 10 + row, at most 8, each once. Without a valid cell it is refused with `items_required`.
+
+## The player's keys
+
+`app/core/src/keys.rs` lays the player's `userdata/<account>/730/local/cfg/cs2_user_keys_0_slot0.vcfg` over the defaults of CS2 and reads it anew for every effect. The files are never written. Buying also needs `cl_buywheel_nonumberpurchasing` to be off. Whether the buy menu is open is told by the mouse cursor, which CS2 shows only over menus.
 
 ## Drawing over a fullscreen game
 

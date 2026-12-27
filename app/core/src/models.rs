@@ -71,10 +71,11 @@ pub enum EffectId {
     SpamRmb,
     SilentReload,
     RandomBuy,
+    SpecialBuy,
 }
 
 impl EffectId {
-    pub const ALL: [EffectId; 22] = [
+    pub const ALL: [EffectId; 23] = [
         EffectId::Knife,
         EffectId::Reload,
         EffectId::Jump,
@@ -97,6 +98,7 @@ impl EffectId {
         EffectId::SpamRmb,
         EffectId::SilentReload,
         EffectId::RandomBuy,
+        EffectId::SpecialBuy,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -123,6 +125,7 @@ impl EffectId {
             EffectId::SpamRmb => "spam_rmb",
             EffectId::SilentReload => "silent_reload",
             EffectId::RandomBuy => "random_buy",
+            EffectId::SpecialBuy => "special_buy",
         }
     }
 
@@ -150,6 +153,7 @@ impl EffectId {
             "spam_rmb" => Some(EffectId::SpamRmb),
             "silent_reload" => Some(EffectId::SilentReload),
             "random_buy" => Some(EffectId::RandomBuy),
+            "special_buy" => Some(EffectId::SpecialBuy),
             _ => None,
         }
     }
@@ -276,6 +280,21 @@ impl BuySettings {
             .zip(Self::ROWS)
             .flat_map(|(column, rows)| (1..=rows).map(move |row| column * 10 + row))
             .collect()
+    }
+
+    /// How many items a friend may pick for one `special_buy`.
+    pub const MAX_ORDER: usize = 8;
+
+    /// What a friend picked: existing cells, each once, in the order of picking.
+    pub fn clean_order(raw: &[u8]) -> Vec<u8> {
+        let known = Self::all_items();
+        let mut order = Vec::new();
+        for item in raw {
+            if known.contains(item) && !order.contains(item) && order.len() < Self::MAX_ORDER {
+                order.push(*item);
+            }
+        }
+        order
     }
 
     /// Drops cells that do not exist. An empty list means "anything".

@@ -10,11 +10,12 @@ use chaos_link_core::directory::{
 };
 use chaos_link_core::effects::{
     all_effect_definitions, choose_purchases, choose_screamer_media, clean_message,
-    count_screamer_media, mouse_jerk_delta, EffectEngine, EffectTimings, InputBackend, KeyCode,
-    Message, MouseButton, OverlayHandle, MESSAGE_MAX_CHARS,
+    count_screamer_media, mouse_jerk_delta, EffectEngine, EffectTimings, GameConfig, InputBackend,
+    KeyCode, Message, MouseButton, OverlayHandle, MESSAGE_MAX_CHARS,
 };
 use chaos_link_core::guard::{ConnectionGuard, MessageBudget};
 use chaos_link_core::hotkey::{parse_hotkey, HotkeyError, HotkeyKey};
+use chaos_link_core::keys::Action;
 use chaos_link_core::logging::{RotatingLogWriter, SecretRedactor};
 use chaos_link_core::migration::{apply_legacy_migration, inspect_legacy_install};
 use chaos_link_core::models::{
@@ -62,7 +63,7 @@ enum FakeAction {
     MouseMove(i32, i32),
     MouseDown(MouseButton),
     MouseUp(MouseButton),
-    KeyBlockMask(u64),
+    KeyBlockMask(u128),
     AllBlocked(bool),
     RepeatKey(KeyCode),
     Swapped(bool),
@@ -83,7 +84,7 @@ struct FakeBackendState {
     actions: Vec<FakeAction>,
     held_keys: BTreeMap<KeyCode, i32>,
     held_mouse: BTreeMap<MouseButton, i32>,
-    blocked_mask: u64,
+    blocked_mask: u128,
     all_blocked: bool,
     lmb_release_blocked: bool,
     open_overlays: usize,
@@ -91,6 +92,10 @@ struct FakeBackendState {
     space_watched: bool,
     weapon_locked: bool,
     space_presses: u32,
+    game: GameConfig,
+    /// The buy menu, if a test needs one: open or not, and whether the game lets it open.
+    menu: Option<bool>,
+    menu_refuses: bool,
 }
 
 struct FakeInputBackend {
@@ -108,7 +113,7 @@ impl FakeInputBackend {
         }
     }
 
-    fn snapshot_clean(&self) -> (bool, u64, bool, bool, usize) {
+    fn snapshot_clean(&self) -> (bool, u128, bool, bool, usize) {
         let s = self.state.lock().unwrap();
         let any_held_key = s.held_keys.values().any(|&v| v > 0);
         let any_held_mouse = s.held_mouse.values().any(|&v| v > 0);
@@ -180,6 +185,10 @@ impl InputBackend for FakeInputBackend {
         let mut s = self.state.lock().unwrap();
         *s.held_keys.entry(key).or_insert(0) += 1;
         s.actions.push(FakeAction::KeyDown(key));
+        if s.game.key(Action::BuyMenu) == Ok(key) {
+            let refuses = s.menu_refuses;
+            s.menu = s.menu.map(|open| !open && !refuses);
+        }
         Ok(())
     }
 
@@ -214,7 +223,7 @@ impl InputBackend for FakeInputBackend {
         Ok(())
     }
 
-    fn apply_blocked_key_mask(&self, mask: u64) -> Result<(), String> {
+    fn apply_blocked_key_mask(&self, mask: u128) -> Result<(), String> {
         let mut s = self.state.lock().unwrap();
         s.blocked_mask = mask;
         s.actions.push(FakeAction::KeyBlockMask(mask));
@@ -241,7 +250,16 @@ impl InputBackend for FakeInputBackend {
         Ok(())
     }
 
-    fn set_movement_swapped(&self, swapped: bool) -> Result<(), String> {
+    fn game_config(&self) -> GameConfig {
+        self.state.lock().unwrap().game.clone()
+    }
+
+    fn menu_open(&self) -> Option<bool> {
+        self.state.lock().unwrap().menu
+    }
+
+    fn set_movement_swapped(&self, keys: Option<[KeyCode; 4]>) -> Result<(), String> {
+        let swapped = keys.is_some();
         let mut s = self.state.lock().unwrap();
         s.swapped = swapped;
         s.actions.push(FakeAction::Swapped(swapped));
@@ -362,6 +380,7 @@ fn fast_timings() -> EffectTimings {
         switch_ms: 5,
         click_ms: 5,
         menu_ms: 5,
+        menu_limit_ms: 40,
         ad_poll_ms: 2,
         watchdog_margin_ms: 500,
     }
@@ -430,7 +449,7 @@ fn room_cooldowns_pause_disabled_and_journal_limits() {
         43_000,
     );
     let ws = room.ws_snapshot(43_000);
-    assert_eq!(ws.effects.len(), 21);
+    assert_eq!(ws.effects.len(), 22);
     assert!(!ws.effects.iter().any(|e| e.id == EffectId::Screamer));
     assert_eq!(
         room.trigger_by_guest(&g1, "screamer", 43_100)
@@ -753,7 +772,7 @@ fn storage_corrupt_recovery_and_delete_all() {
     assert!(loaded.corrupt_files.is_empty());
     assert_eq!(loaded.settings.language, Language::Ru);
     assert!(!loaded.settings.consent_accepted);
-    assert_eq!(loaded.settings.effects.len(), 22);
+    assert_eq!(loaded.settings.effects.len(), 23);
     assert!(is_valid_directory_secret(&loaded.secrets.directory_secret));
 
     // Corrupt both files and reload -> both quarantined aside and replaced with defaults.
@@ -901,7 +920,7 @@ async fn all_effects_execute_and_release_cleanly() {
     assert_eq!(picked_img.unwrap().file_name().unwrap(), "spooky.webp");
     assert_eq!(picked_snd.unwrap().file_name().unwrap(), "spooky.ogg");
 
-    assert_eq!(all_effect_definitions().len(), 22);
+    assert_eq!(all_effect_definitions().len(), 23);
     let message = Message {
         text: "Привет".into(),
         author: "Егор".into(),
@@ -917,6 +936,7 @@ async fn all_effects_execute_and_release_cleanly() {
                 &snd_dir,
                 epoch,
                 Some(&message),
+                &[11, 52],
             )
             .await;
         assert_eq!(
@@ -1130,7 +1150,7 @@ fn the_host_controls_the_room_from_a_phone() {
         last.unwrap()
     };
     let for_host = last(&mut rx_host);
-    assert_eq!(for_host["admin"]["effects"].as_array().unwrap().len(), 22);
+    assert_eq!(for_host["admin"]["effects"].as_array().unwrap().len(), 23);
     assert_eq!(
         for_host["admin"]["invitationUrl"],
         "https://chaos.example/join#x"
@@ -1764,7 +1784,7 @@ async fn live_ws_server_endpoints_security_and_protocol() {
     assert_eq!(snap["type"], "snapshot");
     assert_eq!(snap["roomCode"], "K7M2");
     assert_eq!(snap["agentConnected"], true);
-    assert_eq!(snap["effects"].as_array().unwrap().len(), 22);
+    assert_eq!(snap["effects"].as_array().unwrap().len(), 23);
 
     // Controller sending pause receives admin_required error
     ws.send(TungMessage::Text(
@@ -1900,7 +1920,7 @@ fn settings_from_another_version_keep_their_values() {
     assert_eq!(loaded.settings.language, Language::En);
     assert!(loaded.settings.consent_accepted);
     assert_eq!(loaded.settings.local_room, "ABCD");
-    assert_eq!(loaded.settings.effects.len(), 22);
+    assert_eq!(loaded.settings.effects.len(), 23);
     assert!(!loaded.settings.effects[&EffectId::Jump].enabled);
     assert_eq!(loaded.settings.emergency_hotkey, "Ctrl+Shift+F12");
     assert!(!loaded.settings.screamer_images_dir.is_empty());
@@ -2031,4 +2051,133 @@ fn an_old_default_for_blocked_legs_becomes_shorter_once() {
     assert_eq!(load(1, 10), 4);
     assert_eq!(load(1, 20), 20);
     assert_eq!(load(2, 10), 10);
+}
+
+/// Runs one effect against a game with these settings and this state of the buy menu.
+async fn play(
+    effect: EffectId,
+    game: GameConfig,
+    menu: Option<bool>,
+    menu_refuses: bool,
+    items: &[u8],
+) -> (Result<Vec<KeyCode>, String>, Arc<FakeInputBackend>) {
+    let backend = Arc::new(FakeInputBackend::new(true));
+    {
+        let mut state = backend.state.lock().unwrap();
+        state.game = game;
+        state.menu = menu;
+        state.menu_refuses = menu_refuses;
+    }
+    let engine = EffectEngine::with_timings(backend.clone(), fast_timings());
+    let nowhere = PathBuf::new();
+    let outcome = engine
+        .execute_with(effect, 40, 7, &nowhere, &nowhere, 0, None, items)
+        .await;
+    assert_eq!(backend.snapshot_clean(), (true, 0, false, false, 0));
+    let pressed = backend
+        .actions()
+        .into_iter()
+        .filter_map(|action| match action {
+            FakeAction::KeyDown(key) => Some(key),
+            _ => None,
+        })
+        .collect();
+    let result = if outcome.status == "executed" {
+        Ok(pressed)
+    } else {
+        Err(outcome.detail)
+    };
+    (result, backend)
+}
+
+#[tokio::test]
+async fn buying_works_from_the_game_and_from_an_open_menu() {
+    use KeyCode::{Num1, Num2, Num4, Num5, B};
+    let wanted = [B, Num4, Num2, B, B, Num5, Num1, B];
+    let special = EffectId::SpecialBuy;
+    let game = GameConfig::default;
+    let (closed, backend) = play(special, game(), Some(false), false, &[42, 51]).await;
+    assert_eq!(closed.unwrap(), wanted);
+    assert_eq!(backend.menu_open(), Some(false));
+
+    // The menu the player already has open is closed first.
+    let (open, backend) = play(special, game(), Some(true), false, &[42, 51]).await;
+    assert_eq!(open.unwrap()[0], B);
+    assert_eq!(backend.menu_open(), Some(false));
+    assert_eq!(
+        backend
+            .actions()
+            .iter()
+            .filter(|a| **a == FakeAction::KeyDown(B))
+            .count(),
+        5
+    );
+
+    let (unknown, _) = play(special, game(), None, false, &[42, 51]).await;
+    assert_eq!(unknown.unwrap(), wanted);
+}
+
+#[tokio::test]
+async fn buying_never_changes_the_weapon_when_the_menu_stays_closed() {
+    let (result, backend) = play(
+        EffectId::RandomBuy,
+        GameConfig::default(),
+        Some(false),
+        true,
+        &[],
+    )
+    .await;
+    assert!(result.unwrap_err().contains("не открылось"));
+    let pressed = |key| backend.actions().contains(&FakeAction::KeyDown(key));
+    assert!(pressed(KeyCode::B));
+    assert!(!(1..=5).map(KeyCode::digit).any(pressed));
+
+    let off = GameConfig::parse("", "\"cl_buywheel_nonumberpurchasing\" \"true\"");
+    let (result, backend) = play(EffectId::RandomBuy, off, Some(false), false, &[]).await;
+    assert!(result.unwrap_err().contains("цифрами"));
+    let any_key = |action: &FakeAction| matches!(action, FakeAction::KeyDown(_));
+    assert!(!backend.actions().iter().any(any_key));
+}
+
+#[tokio::test]
+async fn effects_follow_the_keys_of_the_player() {
+    let game = || {
+        GameConfig::parse(
+            "\"bindings\"\n{\n\"3\" \"<unbound>\"\n\"MOUSE4\" \"slot3\"\n\"b\" \"<unbound>\"\n\"n\" \"buymenu\"\n\"CTRL\" \"<unbound>\"\n\"c\" \"+duck\"\n\"g\" \"<unbound>\"\n}",
+            "",
+        )
+    };
+    let keys = |effect, items: &'static [u8]| async move {
+        play(effect, game(), Some(false), false, items).await.0
+    };
+    assert_eq!(keys(EffectId::Knife, &[]).await, Ok(vec![KeyCode::Mouse4]));
+    assert_eq!(keys(EffectId::HoldCtrl, &[]).await, Ok(vec![KeyCode::C]));
+    assert_eq!(
+        keys(EffectId::SpecialBuy, &[23]).await,
+        Ok(vec![KeyCode::N, KeyCode::Num2, KeyCode::Num3, KeyCode::N])
+    );
+    assert!(keys(EffectId::DropWeapon, &[])
+        .await
+        .unwrap_err()
+        .contains("выбросить"));
+}
+
+#[test]
+fn a_special_purchase_needs_real_items() {
+    let room = RoomCoordinator::new("ABCD".into(), "pass1234".into(), BTreeMap::new());
+    let (tx, _rx) = mpsc::channel(16);
+    let guest = room.add_guest("Макс".into(), None, tx, 0).unwrap();
+    for items in [&[][..], &[0, 15, 99][..]] {
+        let rejected = room
+            .trigger(&guest, "special_buy", None, items, 1_000)
+            .unwrap_err();
+        assert_eq!(rejected.code, "items_required");
+    }
+    let accepted = room
+        .trigger(&guest, "special_buy", None, &[42, 99, 11, 42], 1_000)
+        .unwrap();
+    assert_eq!(accepted.items, [42, 11]);
+    assert_eq!(BuySettings::clean_order(&BuySettings::all_items()).len(), 8);
+    let other = room.trigger(&guest, "jump", None, &[42], 1_000).unwrap();
+    assert!(other.items.is_empty());
 }

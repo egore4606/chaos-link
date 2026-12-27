@@ -6,6 +6,7 @@ pub mod effects;
 pub mod footsteps;
 pub mod guard;
 pub mod hotkey;
+pub mod keys;
 pub mod logging;
 pub mod migration;
 pub mod models;
