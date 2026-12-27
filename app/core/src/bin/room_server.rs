@@ -181,6 +181,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             switch_ms: 5,
             click_ms: 5,
             menu_ms: 5,
+            menu_limit_ms: 1,
             tap_hold_ms: 5,
             knife_hold_ms: 10,
             min_timed_ms: 20,
