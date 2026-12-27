@@ -1307,28 +1307,23 @@ fn logging_redacts_secrets_rotates_and_diagnostics_zip_is_clean() {
     let mut found_log = false;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).unwrap();
+        let name = entry.name().unwrap().into_owned();
         let mut content = String::new();
         entry.read_to_string(&mut content).unwrap();
         assert!(
             !content.contains(&dir_secret),
-            "directory secret leaked in {}",
-            entry.name()
+            "directory secret leaked in {name}"
         );
         assert!(
             !content.contains(&guest_pw),
-            "guest password leaked in {}",
-            entry.name()
+            "guest password leaked in {name}"
         );
-        assert!(
-            !content.contains("secret123"),
-            "token leaked in {}",
-            entry.name()
-        );
-        if entry.name() == "diagnostics.json" {
+        assert!(!content.contains("secret123"), "token leaked in {name}");
+        if name == "diagnostics.json" {
             found_diag = true;
-        } else if entry.name() == "settings-sanitized.json" {
+        } else if name == "settings-sanitized.json" {
             found_settings = true;
-        } else if entry.name().starts_with("logs/") {
+        } else if name.starts_with("logs/") {
             found_log = true;
         }
     }
