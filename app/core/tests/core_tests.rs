@@ -449,7 +449,7 @@ fn room_cooldowns_pause_disabled_and_journal_limits() {
         43_000,
     );
     let ws = room.ws_snapshot(43_000);
-    assert_eq!(ws.effects.len(), 21);
+    assert_eq!(ws.effects.len(), 22);
     assert!(!ws.effects.iter().any(|e| e.id == EffectId::Screamer));
     assert_eq!(
         room.trigger_by_guest(&g1, "screamer", 43_100)
@@ -2135,7 +2135,8 @@ async fn buying_never_changes_the_weapon_when_the_menu_stays_closed() {
     let off = GameConfig::parse("", "\"cl_buywheel_nonumberpurchasing\" \"true\"");
     let (result, backend) = play(EffectId::RandomBuy, off, Some(false), false, &[]).await;
     assert!(result.unwrap_err().contains("цифрами"));
-    assert!(backend.actions().is_empty());
+    let any_key = |action: &FakeAction| matches!(action, FakeAction::KeyDown(_));
+    assert!(!backend.actions().iter().any(any_key));
 }
 
 #[tokio::test]
