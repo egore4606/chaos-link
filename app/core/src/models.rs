@@ -29,6 +29,7 @@ impl Default for UpdateChannel {
 pub enum Language {
     Ru,
     En,
+    Uk,
 }
 
 impl Language {
@@ -36,6 +37,8 @@ impl Language {
         let lower = locale.trim().to_ascii_lowercase();
         if lower.starts_with("ru") {
             Self::Ru
+        } else if lower.starts_with("uk") {
+            Self::Uk
         } else {
             Self::En
         }

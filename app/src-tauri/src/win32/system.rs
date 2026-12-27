@@ -132,16 +132,14 @@ pub fn path_to_wide(p: &Path) -> Vec<u16> {
         .collect()
 }
 
-/// Detects Russian vs English from the current Windows user's UI language.
+/// Picks Russian, Ukrainian or English from the current Windows user's UI language.
 pub fn detect_windows_language() -> Language {
     // SAFETY: `GetUserDefaultUILanguage` takes no pointers and returns a LANGID.
     let lang_id = unsafe { GetUserDefaultUILanguage() };
-    let primary_lang = lang_id & 0x03FF;
-    if primary_lang == 0x19 {
-        // LANG_RUSSIAN
-        Language::Ru
-    } else {
-        Language::En
+    match lang_id & 0x03FF {
+        0x19 => Language::Ru, // LANG_RUSSIAN
+        0x22 => Language::Uk, // LANG_UKRAINIAN
+        _ => Language::En,
     }
 }
 
@@ -641,6 +639,7 @@ pub fn open_path_in_shell(target: &str) -> Result<(), String> {
 pub fn report_missing_webview() {
     let text = to_wide(match detect_windows_language() {
         Language::Ru => "Chaos Link не может показать окно: на этом компьютере нет Microsoft Edge WebView2 или он повреждён.\n\nСкачать установщик WebView2 с сайта Microsoft? Запусти скачанный файл, а потом снова открой Chaos Link.\n\nЕсли установщик откажется работать, напиши нам: github.com/egore4606/chaos-link/issues",
+        Language::Uk => "Chaos Link не може показати вікно: на цьому комп’ютері немає Microsoft Edge WebView2 або його пошкоджено.\n\nЗавантажити інсталятор WebView2 із сайту Microsoft? Запусти завантажений файл, а потім знову відкрий Chaos Link.\n\nЯкщо інсталятор відмовиться працювати, напиши нам: github.com/egore4606/chaos-link/issues",
         Language::En => "Chaos Link cannot show its window: Microsoft Edge WebView2 is missing or damaged on this computer.\n\nDownload the WebView2 installer from Microsoft? Run the downloaded file, then open Chaos Link again.\n\nIf the installer refuses, tell us: github.com/egore4606/chaos-link/issues",
     });
     let title = to_wide("Chaos Link");

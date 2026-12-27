@@ -33,76 +33,57 @@ struct TrayLabels {
 static SHOWN_LABELS: Mutex<Option<TrayLabels>> = Mutex::new(None);
 
 fn labels_for(state: &AppState) -> TrayLabels {
-    let ru = state.settings.language == Language::Ru;
+    let language = state.settings.language;
+    let say = |ru: &'static str, uk: &'static str, en: &'static str| match language {
+        Language::Ru => ru,
+        Language::Uk => uk,
+        Language::En => en,
+    };
     let status = match &state.room_status {
         RoomStatus::Stopped => {
-            if ru {
-                "Статус: остановлена".to_string()
-            } else {
-                "Status: Stopped".to_string()
-            }
+            say("Статус: остановлена", "Стан: зупинено", "Status: Stopped").to_string()
         }
         RoomStatus::Starting { .. } => {
-            if ru {
-                "Статус: запуск…".to_string()
-            } else {
-                "Status: Starting…".to_string()
-            }
+            say("Статус: запуск…", "Стан: запуск…", "Status: Starting…").to_string()
         }
         RoomStatus::Online { .. } => {
             let code = state.invitation.room_code.as_deref().unwrap_or("—");
-            if state.paused {
-                if ru {
-                    format!("Статус: на паузе ({code})")
-                } else {
-                    format!("Status: Paused ({code})")
-                }
-            } else if ru {
-                format!("Статус: онлайн ({code})")
+            let word = if state.paused {
+                say("Статус: на паузе", "Стан: на паузі", "Status: Paused")
             } else {
-                format!("Status: Online ({code})")
-            }
+                say("Статус: онлайн", "Стан: онлайн", "Status: Online")
+            };
+            format!("{word} ({code})")
         }
-        RoomStatus::Reconnecting { .. } => {
-            if ru {
-                "Статус: переподключение…".to_string()
-            } else {
-                "Status: Reconnecting…".to_string()
-            }
-        }
+        RoomStatus::Reconnecting { .. } => say(
+            "Статус: переподключение…",
+            "Стан: перепідключення…",
+            "Status: Reconnecting…",
+        )
+        .to_string(),
         RoomStatus::Error { .. } => {
-            if ru {
-                "Статус: ошибка".to_string()
-            } else {
-                "Status: Error".to_string()
-            }
+            say("Статус: ошибка", "Стан: помилка", "Status: Error").to_string()
         }
     };
 
     TrayLabels {
-        open: if ru {
-            "Открыть Chaos Link"
-        } else {
-            "Open Chaos Link"
-        },
+        open: say(
+            "Открыть Chaos Link",
+            "Відкрити Chaos Link",
+            "Open Chaos Link",
+        ),
         status,
         pause: if state.paused {
-            if ru {
-                "Продолжить комнату"
-            } else {
-                "Resume room"
-            }
-        } else if ru {
-            "Пауза комнаты"
+            say("Продолжить комнату", "Продовжити кімнату", "Resume room")
         } else {
-            "Pause room"
+            say("Пауза комнаты", "Пауза кімнати", "Pause room")
         },
-        copy_link: if ru {
-            "Скопировать ссылку"
-        } else {
-            "Copy invitation link"
-        },
-        quit: if ru { "Выход" } else { "Quit" },
+        copy_link: say(
+            "Скопировать ссылку",
+            "Скопіювати посилання",
+            "Copy invitation link",
+        ),
+        quit: say("Выход", "Вихід", "Quit"),
         can_pause: matches!(state.room_status, RoomStatus::Online { .. }),
         can_copy: state.invitation.invitation_url.is_some(),
     }

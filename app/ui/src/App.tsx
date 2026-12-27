@@ -3,16 +3,17 @@ import { api } from './api'
 import { EffectsPage } from './EffectsPage'
 import { en, type Dictionary } from './i18n/en'
 import { ru } from './i18n/ru'
+import { uk } from './i18n/uk'
 import { JournalPage } from './JournalPage'
 import { RoomPage } from './RoomPage'
 import { SettingsPage } from './SettingsPage'
 import type { AppState, EffectId, Language, MockScenario } from './types'
-import { Combo, Dialog, type Page } from './ui'
+import { Combo, Dialog, LANGUAGES, type Page } from './ui'
 import { UpdateNotice } from './Update'
 
 type Tab = keyof Dictionary['tabs']
 const TABS: Tab[] = ['room', 'effects', 'journal', 'settings']
-const DICTIONARIES: Record<Language, Dictionary> = { ru, en }
+const DICTIONARIES: Record<Language, Dictionary> = { ru, uk, en }
 
 export function App() {
   const [state, setState] = useState<AppState | null>(null)
@@ -95,7 +96,7 @@ function Consent({ state, t, lang, api, run }: Page) {
     <ol>{t.consent.items.map(([title, text]) => <li key={title}><h2>{title}</h2><p>{text}</p></li>)}</ol></div>
     <aside><h2>{t.consent.stop}</h2><Combo keys={state.hotkey.shortcut}/><p>{t.consent.stopText}</p></aside>
     <footer><button className="button main" onClick={() => void run(api.acceptConsent())}>{t.consent.accept}</button>
-      <button className="link" onClick={() => void run(api.updateSettings({ language: lang === 'ru' ? 'en' : 'ru' }))}>{lang === 'ru' ? 'English' : 'Русский'}</button></footer>
+      {LANGUAGES.filter(([id]) => id !== lang).map(([id, name]) => <button key={id} className="link" lang={id} onClick={() => void run(api.updateSettings({ language: id }))}>{name}</button>)}</footer>
   </main>
 }
 

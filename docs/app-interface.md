@@ -7,9 +7,9 @@ This document defines the contract between the Rust / Tauri 2 backend (`app/src-
 1. **Single snapshot + event stream**: The backend owns 100% of business logic, timers, room state, cooldowns, validation, persistence, and OS integration. The UI renders exclusively from one typed `AppState` snapshot fetched via `get_app_state` and updated via the `app-state-changed` event.
 2. **Typed client**: All backend calls go through `app/ui/src/api.ts` (`export const api: AppApi`). Never call `invoke(...)` directly from components.
 3. **Browser mock for Linux design work**: When `app/ui` runs in a regular browser (`npm run dev` in `app/ui` on Linux or macOS without Tauri), `api.ts` automatically loads `app/ui/src/mock.ts`. It simulates every command and exposes `api.applyMockScenario(scenario)` with 14 presets covering every UI state (first-start consent, stopped, starting, online with guests, paused, reconnecting, error, elevated game warning, game in exclusive fullscreen, hotkey conflict, legacy Inno migration, update + corrupt file notices, the closing question, and the 3-second test countdown).
-4. **Localization**: All user-facing copy lives in two single-file dictionaries:
+4. **Localization**: All user-facing copy lives in one dictionary file per language:
    - `app/ui/src/i18n/en.ts` (defines the `Dictionary` type)
-   - `app/ui/src/i18n/ru.ts` (type-checked against `Dictionary`)
+   - `app/ui/src/i18n/ru.ts` and `app/ui/src/i18n/uk.ts` (type-checked against `Dictionary`)
 5. **Tray memory unloading**: When the user closes the window with `closeToTray: true`, the backend destroys the WebView window to free RAM while the game runs. When reopened from the tray (or a second launch), the WebView mounts fresh, calls `api.getAppState()`, and restores the full live state automatically.
 
 ---
@@ -24,7 +24,7 @@ npm run dev
 
 Open `http://localhost:1420`. Because `__TAURI_INTERNALS__` is absent in a normal browser, `api.isMock` is `true` and the mock scenario switcher is available in the bottom left corner (add `?clean` to the address to hide it).
 
-`npm run build && npm test` clicks through the built interface in Chromium and checks that nothing is cut off at 760x560, 1040x740 and 1600x1000 in both languages.
+`npm run build && npm test` clicks through the built interface in Chromium and checks that nothing is cut off at 760x560, 1040x740 and 1600x1000 in every language.
 
 ---
 
@@ -156,4 +156,4 @@ Nothing is downloaded before the host presses the button. Only `https://github.c
 
 ## Stable and beta releases
 
-A tag like `v1.1.0` becomes a normal release, a tag like `v1.1.0-beta.1` a GitHub prerelease. The version is written only in `app/src-tauri/tauri.conf.json` and must match the tag. A test build comes out by itself: `.github/workflows/beta.yml` builds every push to `feat/new-effects` whose version has no release yet and publishes it with the text from `docs/beta-notes.md`. So raising that version releases a beta, and a tag with `-` does not start the release workflow. Installed copies on the stable channel never see prereleases. Settings written by a newer test build stay readable: unknown fields and effects are skipped.
+A tag like `v1.1.0` becomes a normal release with the text from `docs/release-notes.md`, a tag like `v1.1.0-beta.1` a GitHub prerelease. The version is written only in `app/src-tauri/tauri.conf.json` and must match the tag. A test build comes out by itself: `.github/workflows/beta.yml` builds every push to `feat/new-effects` whose version has no release yet and publishes it with the text from `docs/beta-notes.md`. So raising that version releases a beta, and a tag with `-` does not start the release workflow. Installed copies on the stable channel never see prereleases. Settings written by a newer test build stay readable: unknown fields and effects are skipped.

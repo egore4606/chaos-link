@@ -46,5 +46,5 @@ jobs:
 
       - name: Publish the GitHub release
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Chaos Link ${TAG#v}" --generate-notes --latest
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Chaos Link ${TAG#v}" --notes-file docs/release-notes.md --latest
           gh release upload "$TAG" --clobber dist/ChaosLink-Setup.exe dist/SHA256SUMS.txt

@@ -367,6 +367,14 @@ fn fast_timings() -> EffectTimings {
     }
 }
 
+#[test]
+fn language_follows_the_locale_and_is_stored_by_its_code() {
+    assert_eq!(Language::from_locale_hint("uk_UA.UTF-8"), Language::Uk);
+    assert_eq!(Language::from_locale_hint("ru-RU"), Language::Ru);
+    assert_eq!(Language::from_locale_hint("de-DE"), Language::En);
+    assert_eq!(serde_json::to_string(&Language::Uk).unwrap(), "\"uk\"");
+}
+
 // ---------------------------------------------------------------------------
 // 1. Room state, cooldowns, blocking, password change, journal, capacity
 // ---------------------------------------------------------------------------

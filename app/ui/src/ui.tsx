@@ -10,6 +10,9 @@ export const GROUPS: Array<[Group, EffectId[]]> = [
   ['screen', ['mouse_jerk', 'flash', 'screamer', 'fake_ad', 'roach', 'keyhole', 'message', 'footsteps']],
 ]
 
+/** Every language of the app, each named in itself. */
+export const LANGUAGES: Array<[Language, string]> = [['ru', 'Русский'], ['uk', 'Українська'], ['en', 'English']]
+
 /** Everything a page needs. `run` performs a command and shows a message if it fails. */
 export interface Page {
   state: AppState

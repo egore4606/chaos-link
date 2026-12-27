@@ -1,4 +1,4 @@
-export type Language = 'ru' | 'en'
+export type Language = 'ru' | 'uk' | 'en'
 
 /** Which releases the app offers. */
 export type UpdateChannel = 'stable' | 'beta'

@@ -42,6 +42,8 @@ const tests = {
     const app = await open()
     await app.show('first_start')
     assert.equal(await app.page.getByRole('tab').count(), 0)
+    await app.button('Українська').click()
+    await app.see('Спершу домовмося')
     await app.button('English').click()
     await app.see('First, the deal')
     await app.button('Got it, let’s go').click()
@@ -168,6 +170,9 @@ const tests = {
     await app.button('Отмена').click()
     await app.page.getByText('Запускать вместе с Windows').click()
     assert.ok(await app.page.getByRole('switch', { name: /Запускать вместе/ }).isChecked())
+    await app.page.getByText('Українська', { exact: true }).click()
+    await app.see('Екстрена зупинка')
+    assert.equal(await app.page.evaluate(() => document.documentElement.lang), 'uk')
     await app.page.getByText('English', { exact: true }).click()
     await app.see('Emergency stop')
     assert.equal(await app.page.evaluate(() => document.documentElement.lang), 'en')
@@ -220,8 +225,8 @@ const tests = {
   },
 }
 
-// Nothing may stick out of the window or be cut, in either language, down to the smallest size.
-for (const [width, height] of [[760, 560], [1040, 740], [1600, 1000]]) for (const locale of ['ru-RU', 'en-US']) {
+// Nothing may stick out of the window or be cut, in any language, down to the smallest size.
+for (const [width, height] of [[760, 560], [1040, 740], [1600, 1000]]) for (const locale of ['ru-RU', 'uk-UA', 'en-US']) {
   tests[`everything fits ${width}x${height} ${locale}`] = async () => {
     const app = await open({ viewport: { width, height }, locale })
     const scenarios = await app.page.locator('.mock option').allTextContents()
@@ -236,7 +241,7 @@ for (const [width, height] of [[760, 560], [1040, 740], [1600, 1000]]) for (cons
     for (const scenario of scenarios) { await app.show(scenario); await app.page.waitForTimeout(60); await check(scenario) }
     await app.show('paused')
     await app.show('online')
-    await app.page.getByRole('button', { name: /телефона|phone/ }).click(); await check('phone'); await app.page.keyboard.press('Escape')
+    await app.page.getByRole('button', { name: /телефона|телефону|phone/ }).click(); await check('phone'); await app.page.keyboard.press('Escape')
     for (const i of [1, 2, 3]) { await app.page.getByRole('tab').nth(i).click(); await check(`tab ${i}`) }
     await app.page.getByRole('tab').nth(1).click()
     for (const key of await app.page.locator('.key').all()) { await key.click(); await check(await key.innerText()) }

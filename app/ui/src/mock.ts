@@ -125,7 +125,7 @@ function defaultSettings(language: Language): AppSettings {
 function makeBaseState(language: Language): AppState {
   const settings = defaultSettings(language)
   return {
-    appVersion: '1.1.0-beta.3',
+    appVersion: '1.1.0',
     serverTime: Date.now(),
     roomStatus: { kind: 'stopped' },
     paused: false,
@@ -182,7 +182,7 @@ export function createMockApi(): AppApi {
   const browserLang: Language =
     typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('ru')
       ? 'ru'
-      : 'en'
+      : typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('uk') ? 'uk' : 'en'
 
   let state: AppState = makeBaseState(browserLang)
   const listeners = new Set<(next: AppState) => void>()
@@ -206,7 +206,7 @@ export function createMockApi(): AppApi {
   }
 
   const makeOnlineState = (lang: Language): AppState => {
-    const [first, second, third] = lang === 'ru' ? ['Егор', 'Макс', 'Спамер'] : ['Alex', 'Max', 'Spammer']
+    const [first, second, third] = lang === 'ru' ? ['Егор', 'Макс', 'Спамер'] : lang === 'uk' ? ['Єгор', 'Макс', 'Спамер'] : ['Alex', 'Max', 'Spammer']
     const now = Date.now()
     const base = makeBaseState(lang)
     base.roomStatus = { kind: 'online', startedAt: now - 180_000 }

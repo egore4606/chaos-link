@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Language, SettingsPatch, UpdateChannel } from './types'
-import { Combo, Dialog, offerTitle, Switch, type Page } from './ui'
+import type { SettingsPatch, UpdateChannel } from './types'
+import { Combo, Dialog, LANGUAGES, offerTitle, Switch, type Page } from './ui'
 import { UpdateNotice } from './Update'
 
 export function SettingsPage(page: Page) {
@@ -30,7 +30,7 @@ export function SettingsPage(page: Page) {
     </div>
     <div>
       <section><h2>{t.settings.emergency}</h2><Hotkey {...page}/></section>
-      <section><h2>{t.settings.language}</h2><div className="choice" role="radiogroup" aria-label={t.settings.language}>{([['ru', 'Русский'], ['en', 'English']] as Array<[Language, string]>).map(([id, name]) => <label key={id}><input type="radio" name="language" checked={lang === id} onChange={() => save({ language: id })}/><span>{name}</span></label>)}</div></section>
+      <section><h2>{t.settings.language}</h2><div className="choice" role="radiogroup" aria-label={t.settings.language}>{LANGUAGES.map(([id, name]) => <label key={id}><input type="radio" name="language" checked={lang === id} onChange={() => save({ language: id })}/><span>{name}</span></label>)}</div></section>
       <section><h2>{t.settings.data}</h2>
         <div className="row"><span><b>{t.settings.diagnostics}</b><small role="status">{saved ? t.settings.saved(saved) : t.settings.diagnosticsNote}</small></span><button className="chip" onClick={() => void run(api.exportDiagnostics()).then(path => path && setSaved(path))}>{t.settings.save}</button></div>
         <div className="row"><span><b>{t.settings.deleteAll}</b><small>{t.settings.deleteAllNote}</small></span><button className="chip" onClick={() => setDeleting(true)}>{t.settings.delete}</button></div></section>
